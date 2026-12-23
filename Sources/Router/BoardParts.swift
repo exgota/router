@@ -1,5 +1,5 @@
 import AppKit
-import SpeakerRouterCore
+import RouterCore
 import SwiftUI
 
 struct Hairline: View {
@@ -72,10 +72,19 @@ struct AppIcon: View {
     let id: BoardApp.ID
 
     var body: some View {
-        Image(nsImage: Self.image(for: id))
-            .resizable()
-            .interpolation(.high)
-            .frame(width: BoardLayout.iconSize, height: BoardLayout.iconSize)
+        if id == BoardApp.tune {
+            // As big as the picture inside a Mac app's icon.
+            Image(systemName: "music.note")
+                .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(Style.accentFill, in: .rect(cornerRadius: 6.5, style: .continuous))
+                .frame(width: BoardLayout.iconSize, height: BoardLayout.iconSize)
+        } else {
+            Image(nsImage: Self.image(for: id))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: BoardLayout.iconSize, height: BoardLayout.iconSize)
+        }
     }
 
     @MainActor private static var images: [BoardApp.ID: NSImage] = [:]
@@ -192,8 +201,7 @@ struct TabCount: View {
 /// One tab in an open browser. Its icon is drawn over it, like every icon.
 struct TabLine: View {
     let title: String
-    let stuck: StuckReason?
-    let openSettings: () -> Void
+    let isStuck: Bool
     let isHeld: Bool
     let isHovered: Bool
 
@@ -201,13 +209,7 @@ struct TabLine: View {
         HStack(spacing: 8) {
             Text(title).foregroundStyle(Style.text.opacity(0.86)).lineLimit(1).accessibilityHidden(true)
             Spacer(minLength: 0)
-            switch stuck {
-            case .page: Text("Can't be moved").foregroundStyle(Style.quiet).fixedSize()
-            case .microphone:
-                Button("Allow microphone", action: openSettings).buttonStyle(ChipButtonStyle())
-                    .help("Chrome only sees your other speakers when macOS lets it use the microphone.")
-            case nil: EmptyView()
-            }
+            if isStuck { Text("Can't be moved").foregroundStyle(Style.quiet).fixedSize() }
         }
         .font(.system(size: 12.5))
         .opacity(isHeld ? 0.3 : 1)
@@ -291,13 +293,16 @@ struct VolumeSlider: View {
 }
 
 struct ChipButtonStyle: ButtonStyle {
+    var isMain = false
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12))
             .foregroundStyle(Style.text)
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(configuration.isPressed ? Style.chipHeld : Style.chip, in: .rect(cornerRadius: 7, style: .continuous))
+            .background(isMain ? Style.accentFill.opacity(configuration.isPressed ? 0.8 : 1)
+                        : configuration.isPressed ? Style.chipHeld : Style.chip, in: .rect(cornerRadius: 7, style: .continuous))
             .fixedSize()
     }
 }

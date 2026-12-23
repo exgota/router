@@ -1,7 +1,7 @@
 // Runs inside every page, before the page's own code. Keeps track of what makes sound there, and
 // puts it on the speaker the app chose. Until a tab is moved it only watches.
 (() => {
-  const name = Symbol.for("speaker router");
+  const name = Symbol.for("exgota router");
   if (window[name]) return;
 
   const media = HTMLMediaElement.prototype;
@@ -17,6 +17,7 @@
   const pageVolume = new WeakMap();
   let isKnown = false, isPatched = false;
   let speaker = null, device = "", gain = 1;
+  let latest = 0;
 
   const isPlayer = item => item instanceof HTMLMediaElement;
   const setSink = (item, id) => (isPlayer(item) ? nativeSetSink : nativeSetContextSink).call(item, id);
@@ -48,7 +49,7 @@
       if (isPlayer(item)) applyVolume(item);
       if (device && await move(item)) return;
     }
-    document.dispatchEvent(new CustomEvent("speaker-router-sound"));
+    document.dispatchEvent(new CustomEvent("exgota-router-sound"));
   }
 
   async function move(item) {
@@ -63,20 +64,22 @@
   }
 
   async function send(wantedSpeaker, wantedGain) {
+    const turn = ++latest;
     isKnown = true;
     document.querySelectorAll("audio, video").forEach(notice);
     if (!isPatched && (wantedSpeaker || wantedGain !== 1)) patch();
-    if (!isPatched) return {items: 0, moved: 0, seesSpeakers: true};
+    if (!isPatched) return {items: 0, moved: 0};
     const items = [];
     for (const reference of known) {
       const item = reference.deref();
       if (!item || item.state === "closed") known.delete(reference); else items.push(item);
     }
 
-    let id = "", seesSpeakers = true;
+    let id = "";
     if (wantedSpeaker) {
       const outputs = ((await listDevices?.()) ?? []).filter(output => output.kind === "audiooutput");
-      seesSpeakers = outputs.some(({label}) => label);
+      // macOS kept this one waiting, and a newer one has taken over.
+      if (turn !== latest) return {items: items.length, moved: 0};
       id = outputs.find(({label, deviceId}) => deviceId !== "default" && deviceId !== "communications"
         && (label === wantedSpeaker || label.startsWith(wantedSpeaker + " (")))?.deviceId ?? "";
     }
@@ -94,7 +97,7 @@
       return false;
     }));
     if (!speaker) items.forEach(item => place.delete(item));
-    return {items: items.length, moved: moved.filter(Boolean).length, seesSpeakers};
+    return {items: items.length, moved: moved.filter(Boolean).length};
   }
 
   // From the first move on, the page keeps seeing its own volume and its own speaker choice (Meet

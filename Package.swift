@@ -2,12 +2,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "SpeakerRouter",
+    name: "Router",
     platforms: [.macOS(.v15)],
+    dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1")],
     targets: [
-        .target(name: "SpeakerRouterCore", exclude: ["Fader/LICENSE"]),
-        .executableTarget(name: "SpeakerRouter", dependencies: ["SpeakerRouterCore"]),
-        .executableTarget(name: "audio_route_check", dependencies: ["SpeakerRouterCore"]),
-        .testTarget(name: "SpeakerRouterCoreTests", dependencies: ["SpeakerRouterCore"]),
+        .target(name: "RouterCore", exclude: ["Fader/LICENSE"]),
+        .executableTarget(name: "Router",
+                          dependencies: ["RouterCore", .product(name: "Sparkle", package: "Sparkle")],
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
+        .executableTarget(name: "audio_route_check", dependencies: ["RouterCore"]),
+        .testTarget(name: "RouterCoreTests", dependencies: ["RouterCore"]),
     ]
 )

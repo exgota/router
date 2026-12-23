@@ -1,4 +1,4 @@
-import SpeakerRouterCore
+import RouterCore
 import SwiftUI
 
 /// Where everything on the board sits. Every icon is placed from here in one coordinate space, so
@@ -11,7 +11,6 @@ struct BoardLayout: Equatable {
     static let lineHeight: CGFloat = 34
     /// Above a row's first line and below its last.
     static let rowPadding: CGFloat = 10
-    static let permissionHeight: CGFloat = lineHeight + 2 * rowPadding
     static let sideInset: CGFloat = 14
     /// Symbols and tab icons are centered in this, and names, titles and sliders start after it.
     static let symbolWidth: CGFloat = 18
@@ -53,7 +52,7 @@ struct BoardLayout: Equatable {
 
     /// `resting` is the board without the item that is being dragged in its new place. It decides how
     /// tall rows are, so they hold still during a drag.
-    init(rows: [BoardRow], resting: [BoardRow], chipWidth: CGFloat, drawer: Drawer?, showsPermission: Bool) {
+    init(rows: [BoardRow], resting: [BoardRow], chipWidth: CGFloat, drawer: Drawer?, noticeHeight: CGFloat) {
         var top: CGFloat = 0
         for row in rows {
             let open = drawer?.row == row.id ? drawer : nil
@@ -73,7 +72,7 @@ struct BoardLayout: Equatable {
             }
             top += height
         }
-        height = top + (showsPermission ? Self.permissionHeight : 0)
+        height = top + noticeHeight
     }
 
     private static let right = width - sideInset + iconMargin

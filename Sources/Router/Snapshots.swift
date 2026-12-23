@@ -1,5 +1,5 @@
 import AppKit
-import SpeakerRouterCore
+import RouterCore
 import SwiftUI
 
 /// Draws the panel's states off screen, to look at them without a display.
@@ -31,7 +31,7 @@ enum Snapshots {
         backend.setConnected(false, speaker: "headphones")
         save(BoardView(board: board), "6_unplugged", folder)
         board.update(permission: .denied)
-        save(BoardView(board: board), "7_permission", folder)
+        save(BoardView(board: board, notice: .permission(.denied)), "7_permission", folder)
 
         let browser = RoutingBoard()
         let browserBackend = DemoBackend(board: browser)
@@ -45,14 +45,55 @@ enum Snapshots {
         browser.move(.tab(tabs[1]), to: .speaker("mini"))
         browser.tabIsStuck(tabs[2], .page)
         save(BoardView(board: browser, volume: .app("com.google.Chrome")), "10_tab_pulled_out", folder)
-        browser.tabIsStuck(tabs[0], .microphone)
-        save(BoardView(board: browser, volume: .app("com.google.Chrome")), "13_needs_microphone", folder)
         browser.update(tabs: DemoBackend.tabs + [DemoBackend.blackIconTab, DemoBackend.plainTab], of: "com.google.Chrome")
         save(BoardView(board: browser, volume: .app("com.google.Chrome")), "14_other_icons", folder)
         browser.update(tabs: nil, of: "com.google.Chrome")
         save(BoardView(board: browser, volume: .app("com.google.Chrome")), "11_no_extension_yet", folder)
-        save(BrowserSetupView(board: browser, browser: "com.google.Chrome") {}, "12_setup", folder)
+        save(BrowserSetupView {}, "12_connect_chrome", folder)
+        saveFirstRun(in: folder)
         withExtendedLifetime((firstBackend, backend, browserBackend)) {}
+    }
+
+    /// Every step in the order a new user meets them, and the ways it can go wrong.
+    private static func saveFirstRun(in folder: URL) {
+        let chrome = "com.google.Chrome"
+        let zoom = BoardItem.app("us.zoom.xos")
+
+        let silent = RoutingBoard()
+        let silentBackend = DemoBackend(board: silent)
+        silent.update(apps: [])
+        silent.update(tabs: nil, of: chrome)
+        let first = FirstRun(board: silent, step: nil, hasChrome: { true })
+        save(BoardView(board: silent, notice: .guide(.tune)), "first_run_1_tune", folder)
+        silent.pickUp(.app(BoardApp.tune))
+        silent.move(.app(BoardApp.tune), to: .speaker("headphones"))
+        save(BoardView(board: silent, notice: .guide(.playSomething)), "first_run_2_tune_moved", folder)
+
+        let board = RoutingBoard()
+        let backend = DemoBackend(board: board)
+        board.update(tabs: nil, of: chrome)
+        save(BoardView(board: board, notice: .guide(.app)), "first_run_3_app", folder)
+        board.move(zoom, to: .speaker("headphones"))
+        save(BoardView(board: board, notice: .guide(.permission)), "first_run_4_permission", folder)
+        save(BoardView(board: board, notice: .guide(.denied)), "first_run_4b_denied", folder)
+        save(BoardView(board: board, notice: .guide(.chrome)), "first_run_5_chrome", folder)
+        save(BrowserSetupView {}, "first_run_6_connect", folder)
+        board.update(tabs: [], of: chrome)
+        save(BoardView(board: board, notice: .guide(.playTab), volume: .app(chrome)), "first_run_7_no_tab_yet", folder)
+        board.update(tabs: DemoBackend.tabs, of: chrome)
+        save(BoardView(board: board, notice: .guide(.tab), volume: .app(chrome)), "first_run_8_tab", folder)
+        board.move(.tab(DemoBackend.tabs[0].id), to: .speaker("mini"))
+        save(BoardView(board: board, notice: .guide(.microphone), volume: .app(chrome)), "first_run_9_microphone", folder)
+        save(BoardView(board: board, notice: .guide(.farewell)), "first_run_10_done", folder)
+        save(BoardView(board: board, notice: .update("0.2.0")), "update", folder)
+        save(BoardView(board: board, notice: .misplaced), "misplaced", folder)
+
+        let single = RoutingBoard()
+        let singleBackend = DemoBackend(board: single)
+        single.update(apps: [])
+        single.update(speakers: [DemoBackend.speakers[2]], defaultSpeaker: "mini")
+        save(BoardView(board: single, notice: .guide(.oneSpeaker)), "first_run_1b_one_speaker", folder)
+        withExtendedLifetime((silentBackend, backend, singleBackend, first)) {}
     }
 
     private static func save(_ view: some View, _ name: String, _ folder: URL) {

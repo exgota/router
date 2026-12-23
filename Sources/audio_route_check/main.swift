@@ -82,7 +82,7 @@ func isSilent(_ id: AudioObjectID) -> Bool {
 }
 
 /// Speakers made by `test_speaker`. They wrap a virtual device, so they are silent too.
-let testSpeakerPrefix = "speaker-router-test"
+let testSpeakerPrefix = "router-test"
 
 func runTestSpeaker(uid: String, name: String, seconds: Double) {
     guard uid.hasPrefix(testSpeakerPrefix) else { fail("the UID must start with \(testSpeakerPrefix)") }
@@ -284,7 +284,7 @@ final class StandInBrowser {
         let socket = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
-        let path = URL.applicationSupportDirectory.appending(path: "Speaker Router/browser.socket").path
+        let path = URL.applicationSupportDirectory.appending(path: "Router/browser.socket").path
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
         let status = withUnsafePointer(to: address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
@@ -381,7 +381,7 @@ func measureOutput(of pid: pid_t, on uid: String, seconds: Double, _ frequencies
     check(AudioHardwareCreateProcessTap(description, &tap), "create tap")
     defer { AudioHardwareDestroyProcessTap(tap) }
     let aggregateDescription: [String: Any] = [
-        kAudioAggregateDeviceNameKey: "Speaker Router check",
+        kAudioAggregateDeviceNameKey: "Router check",
         kAudioAggregateDeviceUIDKey: UUID().uuidString,
         kAudioAggregateDeviceMainSubDeviceKey: uid,
         kAudioAggregateDeviceIsPrivateKey: true,

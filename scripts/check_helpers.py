@@ -8,8 +8,8 @@ import time
 
 FOLDER = os.getcwd()
 CHECK = os.path.join(FOLDER, "audio_route_check")
-APPLICATION = os.path.join(FOLDER, "Speaker Router.app/Contents/MacOS/SpeakerRouter")
-SETTINGS = "com.exgota.speaker-router"
+APPLICATION = os.path.join(FOLDER, "Router.app/Contents/MacOS/Router")
+SETTINGS = "com.exgota.router"
 LOOPBACK = "BlackHole2ch_UID"
 BUILT_IN = "BuiltInSpeakerDevice"
 LOW, HIGH = 440, 880
@@ -98,7 +98,7 @@ def stop(child):
     child.wait(5)
 
 
-TEST_SPEAKER = "speaker-router-test-1"
+TEST_SPEAKER = "router-test-1"
 NAMES = {LOOPBACK: "BlackHole 2ch", BUILT_IN: "MacBook Neo", TEST_SPEAKER: "Test Speaker"}
 
 

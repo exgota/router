@@ -10,14 +10,17 @@ final class BrowserLink {
 
     /// Two profiles of one browser are two connections.
     private var connections: [Int32: Connection] = [:]
-    private let writing = DispatchQueue(label: "com.exgota.speaker-router.browser")
+    private let writing = DispatchQueue(label: "com.exgota.router.browser")
     private let onTabs: (BoardApp.ID, [BrowserTab]?) -> Void
     private let onStuck: (BrowserTab.ID, StuckReason) -> Void
+    private let onMoved: (BrowserTab.ID) -> Void
 
     /// `onTabs` gets a browser's tabs, or nil when it is gone.
-    init(onTabs: @escaping (BoardApp.ID, [BrowserTab]?) -> Void, onStuck: @escaping (BrowserTab.ID, StuckReason) -> Void) {
+    init(onTabs: @escaping (BoardApp.ID, [BrowserTab]?) -> Void, onStuck: @escaping (BrowserTab.ID, StuckReason) -> Void,
+         onMoved: @escaping (BrowserTab.ID) -> Void) {
         self.onTabs = onTabs
         self.onStuck = onStuck
+        self.onMoved = onMoved
         signal(SIGPIPE, SIG_IGN)
         guard let listener = BrowserMessages.listen() else { return }
         Thread.detachNewThread { [weak self] in
@@ -58,6 +61,7 @@ final class BrowserLink {
             reportTabs(of: browser)
         }
         if let stuck = report.stuck { onStuck("\(browser)|\(stuck.id)", stuck.reason) }
+        if let moved = report.moved { onMoved("\(browser)|\(moved)") }
     }
 
     private func disconnected(_ descriptor: Int32) {

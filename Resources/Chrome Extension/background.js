@@ -1,12 +1,13 @@
-// Tells the Speaker Router app which tabs make sound, and puts each tab on the speaker it says.
+// Tells the Router app which tabs make sound, and puts each tab on the speaker it says.
 // The open connection to the app also keeps this worker running.
-const APP = "com.exgota.speaker_router";
+const APP = "com.exgota.router";
 let port = null;
 let sounds = {};            // what the app wants: {tab id: {speaker, gain}}
 let lastReport = "";
 let openings = 0;           // how many tabs have the microphone setting open right now
 const queues = new Map();   // one change at a time per tab
 const icons = new Map();
+const asking = new Map();   // tabs that wait for the person's answer to macOS, and how often they tried
 
 const session = (async () => {
   const stored = await chrome.storage.session.get(["session", "heard"]);
@@ -92,14 +93,14 @@ const everyFrame = (tab, details) => chrome.scripting.executeScript({
   target: {tabId: tab, allFrames: true}, world: "MAIN", injectImmediately: true, ...details,
 });
 const tell = (tab, action, ...values) => everyFrame(tab, {
-  func: (action, values) => window[Symbol.for("speaker router")]?.[action](...values), args: [action, values],
+  func: (action, values) => window[Symbol.for("exgota router")]?.[action](...values), args: [action, values],
 });
 
 async function placeNow(tab) {
   const {id: prefix} = await session;
   const id = `${prefix}:${tab}`;
   const {speaker, gain} = sounds[id] ?? {speaker: null, gain: 1};
-  let stuck = null;
+  let stuck = null, moved = 0;
   try {
     // A tab that was open before the extension was installed does not have the scripts yet.
     await everyFrame(tab, {files: ["page.js"]});
@@ -107,18 +108,28 @@ async function placeNow(tab) {
     const results = speaker ? await withSpeakers(tab, () => tell(tab, "send", speaker, gain))
                             : await tell(tab, "send", null, gain);
     const total = key => results.reduce((sum, {result}) => sum + (result?.[key] ?? 0), 0);
-    // The page itself is allowed to look, so when it sees no names macOS is what hides them.
-    const seesSpeakers = results.find(({frameId}) => frameId === 0)?.result?.seesSpeakers;
-    if (total("items") > 0 && total("moved") === 0) stuck = seesSpeakers === false ? "microphone" : "page";
+    moved = total("moved");
+    if (total("items") > 0 && moved === 0) stuck = "page";
   } catch (error) {
     // Chrome lets no extension into its own pages and its Web Store.
-    stuck = error === tookTooLong ? "microphone" : "page";
+    stuck = error === tookTooLong ? "asking" : "page";
   }
-  if (speaker && stuck) port?.postMessage({stuck: {id, reason: stuck}});
+  // The tab goes to its speaker as soon as the person answers. After two minutes nobody is there.
+  const tries = (asking.get(tab) ?? 0) + 1;
+  if (speaker && stuck === "asking" && tries < 35) {
+    if (tries === 1) port?.postMessage({stuck: {id, reason: stuck}});
+    asking.set(tab, tries);
+    setTimeout(place, 500, tab);
+    return;
+  }
+  const hasAsked = asking.delete(tab);
+  if (speaker && stuck) port?.postMessage({stuck: {id, reason: "page"}});
+  else if (speaker && (moved > 0 || hasAsked)) port?.postMessage({moved: id});
 }
 
-// While macOS asks whether Chrome may use the microphone, the page gets no answer. The setting must
-// not stay open for that long.
+// Some headsets and displays are a speaker and a microphone in one. The first time Chrome opens one,
+// macOS asks about the microphone, and the page hears nothing until there is an answer. The setting
+// must not stay open for that long, so the tab tries again and again.
 const tookTooLong = new Error("no answer");
 const inTime = work => Promise.race([work, new Promise((_, fail) => setTimeout(fail, 3000, tookTooLong))]);
 

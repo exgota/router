@@ -5,12 +5,12 @@ import { globSync, mkdirSync, writeFileSync, rmSync, existsSync, unlinkSync } fr
 import { execFileSync } from "node:child_process";
 import net from "node:net"; import os from "node:os"; import path from "node:path";
 import http from "node:http";
-const root = import.meta.dirname, app = root + "/Speaker Router.app/Contents";
+const root = import.meta.dirname, app = root + "/Router.app/Contents";
 const profile = path.join(root, "profile_check");
 rmSync(profile, {recursive: true, force: true}); mkdirSync(profile + "/NativeMessagingHosts", {recursive: true});
-writeFileSync(profile + "/NativeMessagingHosts/com.exgota.speaker_router.json", JSON.stringify({name: "com.exgota.speaker_router",
-  description: "test", type: "stdio", path: app + "/MacOS/SpeakerRouter", allowed_origins: ["chrome-extension://bppinpfiachgiipndkollpcmpoefigml/"]}));
-const socketFolder = os.homedir() + "/Library/Application Support/Speaker Router"; mkdirSync(socketFolder, {recursive: true});
+writeFileSync(profile + "/NativeMessagingHosts/com.exgota.router.json", JSON.stringify({name: "com.exgota.router",
+  description: "test", type: "stdio", path: app + "/MacOS/Router", allowed_origins: ["chrome-extension://bppinpfiachgiipndkollpcmpoefigml/"]}));
+const socketFolder = os.homedir() + "/Library/Application Support/Router"; mkdirSync(socketFolder, {recursive: true});
 const socketPath = socketFolder + "/browser.socket"; if (existsSync(socketPath)) unlinkSync(socketPath);
 let client, tabs = [], hello, stuck = [], buffer = Buffer.alloc(0);
 const server = net.createServer(connection => { client = connection; buffer = Buffer.alloc(0);

@@ -3,17 +3,25 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
-	<key>CFBundleExecutable</key><string>SpeakerRouter</string>
+	<key>CFBundleExecutable</key><string>Router</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>CFBundleIdentifier</key><string>com.exgota.speaker-router</string>
+	<key>CFBundleIdentifier</key><string>com.exgota.router</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleName</key><string>Speaker Router</string>
-	<key>CFBundleDisplayName</key><string>Speaker Router</string>
+	<key>CFBundleName</key><string>Router</string>
+	<key>CFBundleDisplayName</key><string>Router</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>0.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><true/>
-	<key>NSAudioCaptureUsageDescription</key><string>Speaker Router picks up an app's sound so it can play it on the speaker you chose. Nothing is recorded or sent anywhere.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>This is how an app's sound gets to the speaker you dropped it on. Nothing is recorded or sent anywhere.</string>
+	<key>SUFeedURL</key><string>https://github.com/exgota/router/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key><string>5CVxRhX6VR7MxHiBg58Kdplznj6zWFyMSyssao+fz7Q=</string>
+	<key>SUEnableAutomaticChecks</key><true/>
+	<key>SUAutomaticallyUpdate</key><true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key><true/>
+	</dict>
 </dict>
 </plist>

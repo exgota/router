@@ -14,9 +14,9 @@ import os
 /// Threading: setup and teardown run on the main actor; `volume` is read lock-free by the real-time
 /// IO thread. Aligned Float32 loads and stores are atomic on Apple silicon.
 final class ProcessTap: @unchecked Sendable {
-    static let logger = Logger(subsystem: "com.exgota.speaker-router", category: "ProcessTap")
+    static let logger = Logger(subsystem: "com.exgota.router", category: "ProcessTap")
     /// Every aggregate this app creates starts with this, which keeps it out of the speaker list.
-    static let aggregateNamePrefix = "Speaker Router"
+    static let aggregateNamePrefix = "Router"
 
     /// A device that dies and comes back keeps its UID but gets a new object ID, and an aggregate
     /// stays bound to the dead one, so both are compared.
@@ -38,7 +38,7 @@ final class ProcessTap: @unchecked Sendable {
     var tapDescription: CATapDescription?
     var idleTask: Task<Void, Never>?
     var isProcessPlaying = true
-    private let ioQueue = DispatchQueue(label: "com.exgota.speaker-router.io", qos: .userInteractive)
+    private let ioQueue = DispatchQueue(label: "com.exgota.router.io", qos: .userInteractive)
 
     let processObjectIDs: [AudioObjectID]
     let output: Output

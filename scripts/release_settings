@@ -1,0 +1,8 @@
+# The certificate the app is signed with. This is the only line to change for Apple's paid program:
+# set it to "Developer ID Application: NAME (TEAM)", and build_release also has Apple notarize the app.
+signing_identity="Router"
+
+# The certificate and the update key are secrets, so they live outside the repository.
+release_folder="$HOME/.config/router_release"
+signing_keychain="$release_folder/signing.keychain-db"
+update_key="$release_folder/update_key"

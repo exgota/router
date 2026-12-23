@@ -1,17 +1,42 @@
 #!/bin/sh
-# Builds and signs build/Speaker Router.app. macOS ties the audio permission to the signature, so
-# signing with the same certificate each time keeps the permission across rebuilds.
+# Builds and signs build/Router.app. macOS ties the audio permission to the signature, so
+# signing with the same certificate each time keeps the permission across rebuilds and updates.
+# Without the certificate from scripts/release_settings the app is signed ad hoc, which works, but
+# macOS then asks again after every build.
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/release_settings
 mkdir -p build
 swift build -c release > build/build.log 2>&1 || { grep -E "^/.*error:|error:" build/build.log | sort -u; exit 1; }
-application="build/Speaker Router.app"
-mkdir -p "$application/Contents/MacOS" "$application/Contents/Resources"
-cp .build/release/SpeakerRouter "$application/Contents/MacOS/"
-cp Resources/Info.plist "$application/Contents/"
-rsync -a "Resources/Chrome Extension" "Resources/Demo Icons" "$application/Contents/Resources/"
-[ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$application/Contents/Resources/"
-identity=$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ { print $2; exit }')
-codesign --force --sign "${identity:--}" "$application"
-codesign --verify --strict "$application"
+application="build/Router.app"
+contents="$application/Contents"
+rm -rf "$application"
+mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Frameworks"
+cp .build/release/Router "$contents/MacOS/"
+strip -x "$contents/MacOS/Router"
+cp Resources/Info.plist "$contents/"
+cp -R "Resources/Chrome Extension" "Resources/Demo Icons" Resources/AppIcon.icns Resources/Tune.m4a LICENSE "$contents/Resources/"
+cp Sources/RouterCore/Fader/LICENSE "$contents/Resources/Fader-LICENSE"
+cp .build/artifacts/sparkle/Sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE"
+framework="$contents/Frameworks/Sparkle.framework"
+ditto --arch arm64 .build/release/Sparkle.framework "$framework"
+# The app is not sandboxed, so Sparkle does not need its helpers for that.
+rm -rf "$framework/XPCServices" "$framework/Versions/B/XPCServices"
+
+[ -f "$signing_keychain" ] && security unlock-keychain -p "$(cat "$release_folder/keychain_password")" "$signing_keychain"
+timestamp="--timestamp=none"
+case "$signing_identity" in
+    "Developer ID"*) timestamp="--timestamp"; keychain= ;;
+    *) keychain=$signing_keychain ;;
+esac
+if ! security find-identity -p codesigning ${keychain:+"$keychain"} | grep -qF "\"$signing_identity\""; then
+    echo "The certificate \"$signing_identity\" is not on this Mac, so this build is signed ad hoc." >&2
+    signing_identity=- keychain=
+fi
+sign() { codesign --force --options runtime "$timestamp" ${keychain:+--keychain "$keychain"} --sign "$signing_identity" "$@" 2>&1 | grep -v "replacing existing signature" || true; }
+sign "$framework/Versions/B/Autoupdate"
+sign "$framework/Versions/B/Updater.app"
+sign "$framework"
+sign --entitlements Packaging/Router.entitlements "$application"
+codesign --verify --deep --strict "$application"
 echo "$PWD/$application"

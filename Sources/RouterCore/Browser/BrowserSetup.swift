@@ -3,7 +3,7 @@ import AppKit
 /// Puts what Chrome needs in place: the extension's folder, and a file that lets the extension
 /// start this app's relay. Only the person can add the extension itself.
 public enum BrowserSetup {
-    private static let relayName = "com.exgota.speaker_router"
+    private static let relayName = "com.exgota.router"
     /// Fixed by the key in the extension's manifest.
     private static let extensionID = "bppinpfiachgiipndkollpcmpoefigml"
     private static let settingsFolders = [
@@ -38,7 +38,7 @@ public enum BrowserSetup {
         let file = relayFile(in: settings)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let content: [String: Any] = [
-            "name": relayName, "description": "Speaker Router", "type": "stdio",
+            "name": relayName, "description": "Router", "type": "stdio",
             "path": Bundle.main.executablePath ?? "", "allowed_origins": ["chrome-extension://\(extensionID)/"],
         ]
         try JSONSerialization.data(withJSONObject: content, options: [.prettyPrinted, .withoutEscapingSlashes])

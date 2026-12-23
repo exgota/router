@@ -6,7 +6,7 @@ import os
 /// everything whose sound has to go somewhere else.
 @MainActor
 public final class CoreAudioRouter: RoutingBackend {
-    private static let logger = Logger(subsystem: "com.exgota.speaker-router", category: "Router")
+    private static let logger = Logger(subsystem: "com.exgota.router", category: "Router")
 
     private let board: RoutingBoard
     private let monitor = AppMonitor()
@@ -16,6 +16,7 @@ public final class CoreAudioRouter: RoutingBackend {
     private var routes: [Route.Key: Route] = [:]
     private var taps: [Route.Key: ProcessTap] = [:]
     private var browserLink: BrowserLink?
+    private let tune = SampleTune()
     private var listeners: [HALListener] = []
     private var wakeObserver: (any NSObjectProtocol)?
     private var pollTask: Task<Void, Never>?
@@ -29,8 +30,12 @@ public final class CoreAudioRouter: RoutingBackend {
         didSet { if isWatched, !oldValue { startPolling() } }
     }
 
-    public init(board: RoutingBoard) {
+    /// It was switched on in System Settings after all, but only a new process can use it.
+    private let needsRestart: () -> Void
+
+    public init(board: RoutingBoard, needsRestart: @escaping () -> Void) {
         self.board = board
+        self.needsRestart = needsRestart
         board.backend = self
     }
 
@@ -39,7 +44,8 @@ public final class CoreAudioRouter: RoutingBackend {
         try? AudioObjectID.system.write(kAudioHardwarePropertySleepingIsAllowed, value: UInt32(1))
         installListeners()
         browserLink = BrowserLink(onTabs: { [board] browser, tabs in board.update(tabs: tabs, of: browser) },
-                                  onStuck: { [board] in board.tabIsStuck($0, $1) })
+                                  onStuck: { [board] in board.tabIsStuck($0, $1) },
+                                  onMoved: { [board] in board.tabMoved($0) })
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.scheduleRefresh() } }
@@ -79,10 +85,19 @@ public final class CoreAudioRouter: RoutingBackend {
         pollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 self?.refresh()
+                // That can only change while System Settings is open.
+                if self?.board.permission == .denied, Self.isSettingsOpen, await PermissionCheck.isGranted() {
+                    self?.needsRestart()
+                    return
+                }
                 let interval: Duration = self?.isWatched == true ? .milliseconds(500) : .seconds(2)
                 try? await Task.sleep(for: interval, tolerance: interval / 4)
             }
         }
+    }
+
+    private static var isSettingsOpen: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").isEmpty
     }
 
     /// One plugged-in speaker sends a burst of notifications.
@@ -135,6 +150,8 @@ public final class CoreAudioRouter: RoutingBackend {
             devices[sound.speaker].map { .init(speaker: $0.fullName, gain: sound.gain) }
         })
     }
+
+    public func setTune(_ sound: TabSound?) { tune.play(sound) }
 
     public func volume(ofSpeaker id: Speaker.ID) -> Float? {
         devices[id].flatMap { SpeakerMonitor.volume(of: $0.output.id) }

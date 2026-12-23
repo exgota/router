@@ -1,4 +1,4 @@
-@testable import SpeakerRouterCore
+@testable import RouterCore
 import XCTest
 
 final class BoostTests: XCTestCase {

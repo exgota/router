@@ -1,4 +1,4 @@
-import SpeakerRouterCore
+import RouterCore
 import SwiftUI
 
 /// The panel: one row per speaker, with the apps that play there.
@@ -21,9 +21,13 @@ struct BoardView: View {
     }
 
     let board: RoutingBoard
-    var openPermissionSettings: () -> Void = {}
+    var notice: Notice?
+    /// Glides from this app to another speaker until someone drags something.
+    var hint: BoardApp.ID?
+    /// Opened without a click, to show a browser's tabs.
+    var opened: VolumeTarget?
+    var act: (Notice.Action) -> Void = { _ in }
     var setUpBrowser: (BoardApp.ID) -> Void = { _ in }
-    var openMicrophoneSettings: () -> Void = {}
     var heightChanged: (CGFloat) -> Void = { _ in }
     var close: () -> Void = {}
 
@@ -41,11 +45,10 @@ struct BoardView: View {
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     private var rows: [BoardRow] { board.rows(moving: drag?.item, to: drag?.target) }
-    private var showsPermission: Bool { board.permission != .granted }
 
     var body: some View {
         let rows = rows
-        let layout = BoardLayout(rows: rows, resting: board.rows(), chipWidth: chipWidth, drawer: drawer, showsPermission: showsPermission)
+        let layout = BoardLayout(rows: rows, resting: board.rows(), chipWidth: chipWidth, drawer: drawer, noticeHeight: notice?.height ?? 0)
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 ForEach(rows) { row in
@@ -54,7 +57,7 @@ struct BoardView: View {
                         volumeDrawer(in: row)
                     }
                 }
-                if showsPermission { permission }
+                if let notice { NoticeStrip(notice: notice, act: act).animation(motion, value: notice.title) }
             }
             .background(Style.panel)
             .clipShape(.rect(cornerRadius: Style.corner, style: .continuous))
@@ -64,6 +67,10 @@ struct BoardView: View {
 
             ForEach(items(in: layout), id: \.self) { item in
                 tile(item, layout, isInRow: rows.contains { $0.items.contains(item) })
+            }
+            if let hint, drag == nil, pressed == nil, !reducesMotion, let from = layout.items[.app(hint)],
+               let to = hintTarget(from: from, layout) {
+                DragHint(item: .app(hint), from: CGPoint(x: from.midX, y: from.midY), to: to).zIndex(4)
             }
         }
         .frame(width: BoardLayout.width, height: layout.height, alignment: .topLeading)
@@ -80,6 +87,7 @@ struct BoardView: View {
         .focusEffectDisabled()
         .focused($hasFocus)
         .onAppear { hasFocus = true }
+        .onChange(of: opened, initial: true) { if let opened { volume = opened } }
         .onKeyPress(phases: .down, action: press)
         .environment(\.colorScheme, .dark)
         .background(alignment: .topLeading) { chipMeasure }
@@ -104,6 +112,7 @@ struct BoardView: View {
     private func isDimmed(_ item: BoardItem) -> Bool {
         switch item {
         case .everythingElse: false
+        case .app(BoardApp.tune): false
         case let .app(id): board.apps.first { $0.id == id }?.isPlaying == false
         case let .tab(id): board.tab(id)?.isPlaying == false
         }
@@ -223,6 +232,7 @@ struct BoardView: View {
                       hypot(value.translation.width, value.translation.height) > 4 else { return }
                 pressed = nil
                 hovered = nil
+                board.pickUp(item)
                 // Picked up by its title, a tab's icon jumps under the pointer.
                 let isOnIcon = frame.insetBy(dx: -5, dy: -5).contains(value.startLocation)
                 drag = Drag(item: item,
@@ -239,6 +249,14 @@ struct BoardView: View {
                     tap(value.startLocation, layout)
                 }
             }
+    }
+
+    /// The nearest other speaker, preferably the one below.
+    private func hintTarget(from icon: CGRect, _ layout: BoardLayout) -> CGPoint? {
+        guard let index = layout.rows.firstIndex(where: { $0.frame.contains(CGPoint(x: icon.midX, y: icon.midY)) }) else { return nil }
+        let others = layout.rows.indices.filter { $0 != index && board.connected.contains(layout.rows[$0].id) }
+        guard let next = others.first(where: { $0 > index }) ?? others.last else { return nil }
+        return CGPoint(x: BoardLayout.width - BoardLayout.sideInset - BoardLayout.iconSize / 2, y: layout.rows[next].head.midY + BoardLayout.rowPadding / 2)
     }
 
     private func track(_ value: DragGesture.Value, _ layout: BoardLayout) {
@@ -278,6 +296,7 @@ struct BoardView: View {
     // MARK: - Volume
 
     private func toggleVolume(for item: BoardItem) {
+        board.pickUp(item)
         switch item {
         case let .app(id): toggleVolume(.app(id))
         case let .tab(id):
@@ -318,7 +337,7 @@ struct BoardView: View {
                 VStack(spacing: 0) {
                     volumeSlider(name: name(of: .app(id)), of: id)
                     ForEach(drawer.tabs, id: \.self) { tab in
-                        TabLine(title: name(of: .tab(tab)), stuck: board.stuckTabs[tab], openSettings: openMicrophoneSettings,
+                        TabLine(title: name(of: .tab(tab)), isStuck: board.stuckTabs[tab] == .page,
                                 isHeld: drag?.item == .tab(tab), isHovered: hovered == .tab(tab) && drag == nil)
                     }
                     if drawer.offersSetup { BrowserSetupLine(name: name(of: .app(id))) { setUpBrowser(id) } }
@@ -337,25 +356,6 @@ struct BoardView: View {
 
     private func volumeSlider(name: String, of id: String) -> some View {
         VolumeSlider(name: name, level: board.volume(of: id), loudest: RoutingBoard.loudest) { board.setVolume($0, of: id) }
-    }
-
-    // MARK: - Permission
-
-    private var permission: some View {
-        HStack(spacing: 10) {
-            Text("Turn on System Audio Recording to move apps between speakers.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Style.quiet)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button(board.permission == .denied ? "Open Settings" : "Turn on") {
-                if board.permission == .denied { openPermissionSettings() } else { board.backend?.requestPermission() }
-            }
-            .buttonStyle(ChipButtonStyle())
-        }
-        .padding(.horizontal, BoardLayout.sideInset)
-        .frame(height: BoardLayout.permissionHeight)
-        .overlay(alignment: .top) { Hairline() }
     }
 
     // MARK: - Keyboard

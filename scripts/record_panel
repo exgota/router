@@ -12,7 +12,7 @@ CHECK = os.path.join(FOLDER, "audio_route_check")
 # screencapture does not replace a recording.
 if os.path.exists("panel.mov"):
     os.remove("panel.mov")
-application = subprocess.Popen([os.path.join(FOLDER, "Speaker Router.app/Contents/MacOS/SpeakerRouter"), "--demo", "--open"])
+application = subprocess.Popen([os.path.join(FOLDER, "Router.app/Contents/MacOS/Router"), "--demo", "--open"])
 
 
 def do(*arguments):

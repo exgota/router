@@ -10,7 +10,8 @@ enum BrowserMessages {
         let browser: String
     }
 
-    /// From the extension: every tab that has made sound, or one that could not be moved.
+    /// From the extension: every tab that has made sound, one that could not be moved, or one that
+    /// arrived at its speaker.
     struct Report: Decodable {
         struct Tab: Decodable {
             let id: String
@@ -25,6 +26,7 @@ enum BrowserMessages {
         }
         let tabs: [Tab]?
         let stuck: Stuck?
+        let moved: String?
     }
 
     /// To the extension: every tab that needs something else than Chrome's normal output.
@@ -41,7 +43,7 @@ enum BrowserMessages {
         let isOpen: Bool
     }
 
-    static let folder = URL.applicationSupportDirectory.appending(path: "Speaker Router")
+    static let folder = URL.applicationSupportDirectory.appending(path: "Router")
     private static let socketPath = folder.appending(path: "browser.socket").path
     private static let longestMessage = 32 * 1024 * 1024
 

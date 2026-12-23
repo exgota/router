@@ -32,6 +32,9 @@ public struct BoardApp: Identifiable, Hashable, Sendable {
         self.isPlaying = isPlaying
         self.ownSpeaker = ownSpeaker
     }
+
+    /// The first run's sample, which this app plays itself.
+    public static let tune = "tune"
 }
 
 /// A browser tab that is making sound or did so before. Known only for browsers with the extension.
@@ -57,10 +60,11 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
 
 /// Why a tab's sound could not be moved.
 public enum StuckReason: String, Decodable, Sendable {
-    /// Its player belongs to another site, or Chrome lets no extension in there.
+    /// Its player belongs to another site, the page has no https, or Chrome lets no extension in there.
     case page
-    /// macOS does not let the browser use the microphone, and then it does not see speakers either.
-    case microphone
+    /// The speaker is a microphone too, and macOS is asking whether the browser may use that one.
+    /// The tab moves as soon as there is an answer, whatever it is.
+    case asking
 }
 
 /// Where the person put an app.
@@ -95,7 +99,7 @@ public struct Route: Equatable, Sendable {
     }
 }
 
-/// What the browser itself has to do with a tab.
+/// What the browser itself has to do with a tab, or this app with its tune.
 public struct TabSound: Equatable, Sendable {
     public var speaker: Speaker.ID
     /// At most 1. A page cannot make itself louder, so a boost is a tap's work.
@@ -125,6 +129,8 @@ public protocol RoutingBackend: AnyObject {
     func setDefaultSpeaker(_ id: Speaker.ID)
     func setRoutes(_ routes: [Route.Key: Route])
     func setTabs(_ sounds: [BrowserTab.ID: TabSound])
+    /// Nil for silence.
+    func setTune(_ tune: TabSound?)
     func volume(ofSpeaker id: Speaker.ID) -> Float?
     func setVolume(_ volume: Float, ofSpeaker id: Speaker.ID)
     func requestPermission()
@@ -163,9 +169,11 @@ public final class RoutingBoard {
     public private(set) var connected: Set<Speaker.ID> = []
     public private(set) var defaultSpeaker: Speaker.ID?
     public private(set) var apps: [BoardApp] = []
+    public var tune: BoardApp? { apps.first { $0.id == BoardApp.tune } }
     /// The tabs of every browser that has the extension.
     public private(set) var browsers: [BoardApp.ID: [BrowserTab]] = [:]
     public private(set) var stuckTabs: [BrowserTab.ID: StuckReason] = [:]
+    private var arrivedTabs: Set<BrowserTab.ID> = []
     public private(set) var memory: Memory
     public private(set) var permission: CapturePermission = .granted
 
@@ -307,13 +315,54 @@ public final class RoutingBoard {
     }
 
     private func neededMove(of app: BoardApp) -> (target: Speaker.ID, volume: Float, native: Speaker.ID?)? {
-        guard let target = speaker(of: app) else { return nil }
+        guard app.id != BoardApp.tune, let target = speaker(of: app) else { return nil }
         let native = app.ownSpeaker ?? defaultSpeaker
         let volume = volume(of: app.id)
         return target != native || volume != 1 ? (target, volume, native) : nil
     }
 
+    // MARK: - The first run
+
+    public var hasPlayingApp: Bool { apps.contains { $0.id != BoardApp.tune && $0.isPlaying } }
+
+    /// An app is heard from a speaker it was put on.
+    public var hasMovedApp: Bool {
+        permission == .granted && apps.contains { app in
+            guard app.id != BoardApp.tune, case let .speaker(id) = memory.placements[app.id] else { return false }
+            return id != defaultSpeaker && connected.contains(id)
+        }
+    }
+
+    public var isBrowserAsking: Bool { stuckTabs.values.contains(.asking) }
+    public var hasMovedTab: Bool { memory.tabs.keys.contains(where: arrivedTabs.contains) }
+
+    func offerTune(_ isOffered: Bool) {
+        guard isOffered != (tune != nil) else { return }
+        memory.placements[BoardApp.tune] = nil
+        memory.volumes[BoardApp.tune] = nil
+        if isOffered {
+            apps.insert(BoardApp(id: BoardApp.tune, name: "Sample tune", isPlaying: false), at: 0)
+        } else {
+            apps.removeAll { $0.id == BoardApp.tune }
+        }
+        commit()
+    }
+
+    func stopTune() { setTune(isPlaying: false) }
+
+    private func setTune(isPlaying: Bool) {
+        guard let index = apps.firstIndex(where: { $0.id == BoardApp.tune }), apps[index].isPlaying != isPlaying else { return }
+        apps[index].isPlaying = isPlaying
+        if !isPlaying { memory.placements[BoardApp.tune] = nil }
+        commit()
+    }
+
     // MARK: - What the person does
+
+    /// The tune starts in the hand that takes it.
+    public func pickUp(_ item: BoardItem) {
+        if item == .app(BoardApp.tune) { setTune(isPlaying: true) }
+    }
 
     public func canMove(_ item: BoardItem, to target: Placement) -> Bool {
         switch target {
@@ -333,6 +382,7 @@ public final class RoutingBoard {
         case let (.tab(id), .speaker(speaker)):
             guard let tab = tab(id) else { return }
             stuckTabs[id] = nil
+            arrivedTabs.remove(id)
             if speaker == self.speaker(ofBrowser: tab.browser) { putBack(id) } else { memory.tabs[id] = speaker }
         case (.everythingElse, .everythingElse), (.tab, .everythingElse):
             return
@@ -361,6 +411,10 @@ public final class RoutingBoard {
     private func route() {
         backend?.setRoutes(routes)
         backend?.setTabs(tabSounds)
+        backend?.setTune(tune.flatMap { tune in
+            guard tune.isPlaying, let speaker = speaker(of: tune) else { return nil }
+            return TabSound(speaker: speaker, gain: VolumeTaper.gain(position: volume(of: tune.id)))
+        })
     }
 
     // MARK: - What the Mac reports
@@ -383,6 +437,7 @@ public final class RoutingBoard {
     }
 
     public func update(apps: [BoardApp]) {
+        let apps = [tune].compactMap(\.self) + apps
         guard apps != self.apps else { return }
         self.apps = apps
         route()
@@ -394,6 +449,7 @@ public final class RoutingBoard {
         let isNew = browsers[browser] == nil
         browsers[browser] = tabs
         stuckTabs = stuckTabs.filter { tab($0.key) != nil }
+        arrivedTabs = arrivedTabs.filter { tab($0) != nil }
         // Tabs that were closed are not coming back. Another session's tabs might belong to a
         // profile that has not reported yet, so those stay.
         let open = Set((tabs ?? []).map(\.id)), sessions = Set(open.map(Self.session))
@@ -405,10 +461,19 @@ public final class RoutingBoard {
 
     private static func session(of tab: BrowserTab.ID) -> Substring { tab.prefix { $0 != ":" } }
 
+    /// The extension heard from the page that its sound is on the speaker now.
+    public func tabMoved(_ id: BrowserTab.ID) {
+        guard tab(id) != nil else { return }
+        if stuckTabs[id] == .asking { stuckTabs[id] = nil }
+        arrivedTabs.insert(id)
+    }
+
     /// The tab's sound could not be moved, so the tab goes back to its browser.
     public func tabIsStuck(_ id: BrowserTab.ID, _ reason: StuckReason) {
         guard tab(id) != nil else { return }
         stuckTabs[id] = reason
+        arrivedTabs.remove(id)
+        guard reason != .asking else { return }
         putBack(id)
         commit()
     }

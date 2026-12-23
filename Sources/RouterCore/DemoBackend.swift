@@ -7,6 +7,7 @@ public final class DemoBackend: RoutingBackend {
     private var volumes: [Speaker.ID: Float] = ["pa": 0.7, "headphones": 0.45, "mini": 0.3]
     public private(set) var routes: [Route.Key: Route] = [:]
     public private(set) var tabs: [BrowserTab.ID: TabSound] = [:]
+    public private(set) var tune: TabSound?
 
     public static let speakers = [
         Speaker(id: "pa", name: "Total PA Max", symbol: "hifispeaker", hasVolume: true),
@@ -54,6 +55,7 @@ public final class DemoBackend: RoutingBackend {
     public func setDefaultSpeaker(_ id: Speaker.ID) {}
     public func setRoutes(_ routes: [Route.Key: Route]) { self.routes = routes }
     public func setTabs(_ sounds: [BrowserTab.ID: TabSound]) { tabs = sounds }
+    public func setTune(_ tune: TabSound?) { self.tune = tune }
     public func volume(ofSpeaker id: Speaker.ID) -> Float? { volumes[id] }
     public func setVolume(_ volume: Float, ofSpeaker id: Speaker.ID) { volumes[id] = volume }
     public func requestPermission() { board.update(permission: .granted) }
