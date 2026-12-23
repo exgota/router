@@ -61,6 +61,8 @@ a new version.
   so.
 - A few pages make sound without a player (Web Audio). A tab like that can't be turned down on its
   own, and gets louder along with a boosted tab on the same speaker.
+- An app that normally plays on a device with more than two channels, like a larger audio interface,
+  gets quieter when you move it. Turn it up with its slider.
 - The first fraction of a second of a freshly opened app can come out of the Mac's own output.
 - Bluetooth speakers have a delay, so an app on one is slightly behind an app on a wired one.
 

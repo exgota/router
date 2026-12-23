@@ -7,7 +7,7 @@ build/Router.app/Contents/MacOS/Router --demo --open        # the panel with pre
 build/Router.app/Contents/MacOS/Router --snapshots FOLDER   # pictures of every state, without a display
 ```
 
-You need Xcode 26.6 or later. Without the release certificate the app is signed ad hoc. That works,
+You need Xcode 26.3 or later. Without the release certificate the app is signed ad hoc. That works,
 but macOS then asks for the audio permission again after every build.
 
 | Folder | What is in it |
@@ -43,8 +43,9 @@ the extension and the running app over a socket only you can open.
 
 ## Checks with real sound
 
-These need a second Mac that nobody is using, with [BlackHole](https://existential.audio/blackhole/)
-as a silent speaker. `scripts/copy_to_macbook` copies everything they need.
+GitHub runs `check_routes` and `check_tabs` on macOS 15 and 26 after every push. To run them yourself
+you need a second Mac that nobody is using, with [BlackHole](https://existential.audio/blackhole/) as a
+silent speaker. `scripts/copy_to_macbook` copies everything they need.
 
 ```sh
 ./check_routes                  # drags test tones around and measures where they arrive

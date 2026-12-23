@@ -7,13 +7,53 @@ on:
 
 jobs:
   test:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest macOS the app promises, and a newer one. Xcode is pinned, so a new machine image
+        # cannot change the compiler under the tests.
+        include:
+          - system: macos-15
+            xcode: "26.3"
+          - system: macos-26
+            xcode: "26.6"
+    runs-on: ${{ matrix.system }}
     env:
-      # Pinned, so a new runner image cannot change the compiler under the tests.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
       - name: Unit tests
         run: swift test
       - name: Build the app, signed ad hoc
         run: scripts/build_application
+      - name: Set up a silent speaker and allow audio capture
+        run: |
+          brew install --cask blackhole-2ch
+          sudo killall coreaudiod
+          for client in /opt/hca/hosted-compute-agent /usr/local/opt/runner/provisioner/provisioner /bin/bash; do
+            for folder in "$HOME/Library" /Library; do
+              sudo sqlite3 "$folder/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags) VALUES ('kTCCServiceAudioCapture', '$client', 1, 2, 4, 1, 'UNUSED', 0);"
+            done
+          done
+          mkdir checks
+          cp -R build/Router.app .build/release/audio_route_check scripts/check_helpers.py scripts/check_routes scripts/check_tabs checks/
+          cd checks
+          sleep 3
+          ./audio_route_check permissions
+          ./audio_route_check speakers
+      - name: Drag apps and measure where the sound arrives
+        working-directory: checks
+        run: ./check_routes
+      - name: The same for tabs
+        if: always()
+        working-directory: checks
+        run: ./check_tabs
+      - name: Picture of the screen
+        if: failure()
+        run: screencapture -x screen.png
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: screen-${{ matrix.system }}
+          path: screen.png
+          retention-days: 7
