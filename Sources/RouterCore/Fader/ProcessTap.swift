@@ -31,12 +31,15 @@ final class ProcessTap: @unchecked Sendable {
     private nonisolated(unsafe) var _rampCoefficient: Float = 0
     /// Set before the IO starts, then real-time thread only.
     private nonisolated(unsafe) var _limiter: PeakLimiter?
+    /// Written by the real-time thread only, and read once per `TapHealth.interval`.
+    private nonisolated(unsafe) var _zeros = ZeroCounter()
 
     var tapID = AudioObjectID.unknown
     var aggregateID = AudioObjectID.unknown
     var procID: AudioDeviceIOProcID?
     var tapDescription: CATapDescription?
     var idleTask: Task<Void, Never>?
+    private var healthTask: Task<Void, Never>?
     var isProcessPlaying = true
     private let ioQueue = DispatchQueue(label: "com.exgota.router.io", qos: .userInteractive)
 
@@ -46,8 +49,12 @@ final class ProcessTap: @unchecked Sendable {
     let source: String?
     @MainActor var isSuspended = false
     @MainActor var isHeld = false
+    /// It delivers zeros while its app plays. It keeps running until replaced.
+    @MainActor private(set) var isSilent = false
+    /// Handed on to the replacement, so an app that really is silent gets a new tap less and less often.
+    @MainActor var health = TapHealth()
     @MainActor var onOutputResumed: (@MainActor @Sendable () -> Void)?
-    /// The IO could not restart; the tap holds its app silent until replaced.
+    /// The IO could not restart and the tap holds its app silent, or `isSilent`. Replace it.
     @MainActor var onBroken: (@MainActor @Sendable () -> Void)?
 
     var volume: Float {
@@ -131,7 +138,26 @@ final class ProcessTap: @unchecked Sendable {
         procID = proc
         readOnlyTheTap()
         try checked(AudioDeviceStart(aggregateID, procID), "start aggregate device")
+        watchHealth()
         Self.logger.info("Tap \(tap) plays processes \(self.processObjectIDs) through aggregate \(aggregate)")
+    }
+
+    @MainActor
+    private func watchHealth() {
+        healthTask = Task { @MainActor [weak self] in
+            var last = TapHealth.Count()
+            while true {
+                try? await Task.sleep(for: .seconds(TapHealth.interval), tolerance: .milliseconds(50))
+                guard !Task.isCancelled, let self else { return }
+                let count = _zeros.count
+                defer { last = count }
+                guard isProcessPlaying, !isSuspended, !isHeld, health.isBroken(after: count - last) else { continue }
+                let (tap, new) = (tapID, count - last)
+                Self.logger.notice("Tap \(tap) is silent: \(new.silentFrames) of \(new.frames) frames, \(new.gaps) gaps")
+                isSilent = true
+                onBroken?()
+            }
+        }
     }
 
     /// Switches off every input stream except the tap's, which is always the last one. Leaving a
@@ -192,6 +218,7 @@ final class ProcessTap: @unchecked Sendable {
     @MainActor
     func invalidate() {
         stopIdleLifecycle()
+        healthTask?.cancel()
         Self.destroy(aggregateID: aggregateID, tapID: tapID, procID: procID)
         procID = nil
         aggregateID = .unknown
@@ -201,6 +228,7 @@ final class ProcessTap: @unchecked Sendable {
 
     deinit {
         idleTask?.cancel()
+        healthTask?.cancel()
         Self.destroy(aggregateID: aggregateID, tapID: tapID, procID: procID)
         _limiter?.deallocate()
     }
@@ -233,12 +261,15 @@ final class ProcessTap: @unchecked Sendable {
                 continue
             }
             let samples = outData.assumingMemoryBound(to: Float.self)
+            let tappedSamples = inData.assumingMemoryBound(to: Float.self)
+            let tappedLayout = TapMix.Layout(channels: Int(tapped.mNumberChannels),
+                                             count: Int(tapped.mDataByteSize) / MemoryLayout<Float>.size)
+            _zeros.read(tappedSamples, layout: tappedLayout)
             let layout = TapMix.Layout(channels: Int(outBuffer.mNumberChannels),
                                        count: Int(outBuffer.mDataByteSize) / MemoryLayout<Float>.size)
             _currentGain = TapMix.mix(
-                input: inData.assumingMemoryBound(to: Float.self),
-                inputLayout: TapMix.Layout(channels: Int(tapped.mNumberChannels),
-                                           count: Int(tapped.mDataByteSize) / MemoryLayout<Float>.size),
+                input: tappedSamples,
+                inputLayout: tappedLayout,
                 output: samples,
                 outputLayout: layout,
                 gain: gain

@@ -189,7 +189,7 @@ public final class CoreAudioRouter: RoutingBackend {
             guard let processIDs = processes[key.app], let device = devices[route.speaker] else { continue }
             if let tap = taps[key], tap.processObjectIDs == processIDs, tap.output == device.output,
                tap.source == route.source,
-               !tap.isHeld, tap.isAlive {
+               !tap.isHeld, !tap.isSilent, tap.isAlive {
                 tap.volume = route.volume
                 tap.updatePlaybackState(isPlaying: playing.contains(key.app))
             } else {
@@ -203,7 +203,10 @@ public final class CoreAudioRouter: RoutingBackend {
     private func install(_ key: Route.Key, processIDs: [AudioObjectID], route: Route, output: ProcessTap.Output) {
         let old = taps[key]
         let tap = ProcessTap(processObjectIDs: processIDs, source: route.source, output: output, volume: route.volume)
-        if old != nil { tap.rampInFromSilence() }
+        if let old {
+            tap.rampInFromSilence()
+            if old.isSilent { tap.health = old.health }
+        }
         do {
             try tap.activate()
         } catch {

@@ -11,6 +11,7 @@ import Foundation
 //   audio_route_check playing                         each process that plays, and on which speakers
 //   audio_route_check tone HERTZ SECONDS [SPEAKER_UID]
 //   audio_route_check loopback SPEAKER_UID SECONDS HERTZ...   what a loopback device received
+//   audio_route_check levels SPEAKER_UID SECONDS HERTZ...     the same for each quarter second, one per line
 //   audio_route_check output PID SPEAKER_UID SECONDS HERTZ... what one process sends to a speaker
 //   audio_route_check browser SECONDS                 a stand-in browser: "low tab" plays 440 Hz and
 //                                                     "high tab" 880, and the app can move each
@@ -337,10 +338,12 @@ final class Meter: @unchecked Sendable {
     }
 
     /// The loudest quarter second of one frequency, so a slightly different clock does not matter.
-    func level(hertz: Double) -> Double {
+    func level(hertz: Double) -> Double { levels(hertz: hertz).max() ?? -120 }
+
+    /// One frequency in each quarter second.
+    func levels(hertz: Double) -> [Double] {
         let window = Int(rate / 4)
-        var peak = 0.0
-        for start in stride(from: 0, to: samples.count - window + 1, by: window) {
+        return stride(from: 0, to: samples.count - window + 1, by: window).map { start in
             var (sine, cosine) = (0.0, 0.0)
             for index in 0 ..< window {
                 let angle = 2 * .pi * hertz * Double(index) / rate
@@ -349,9 +352,9 @@ final class Meter: @unchecked Sendable {
                 sine += sample * sin(angle)
                 cosine += sample * cos(angle)
             }
-            peak = max(peak, 2 * (sine * sine + cosine * cosine).squareRoot() / Double(window))
+            let level = 2 * (sine * sine + cosine * cosine).squareRoot() / Double(window)
+            return level < 1e-6 ? -120 : 20 * log10(level)
         }
-        return peak < 1e-6 ? -120 : 20 * log10(peak)
     }
 
     func report(_ frequencies: [Double]) {
@@ -437,6 +440,11 @@ case "loopback":
     meter.record(device(arguments[1]), seconds: number(2))
     if meter.isEmpty { fail("nothing arrived from the loopback") }
     meter.report((3 ..< arguments.count).map(number))
+case "levels":
+    let meter = Meter()
+    meter.record(device(arguments[1]), seconds: number(2))
+    let levels = (3 ..< arguments.count).map { meter.levels(hertz: number($0)) }
+    for index in levels[0].indices { print(levels.map { String(format: "%.1f", $0[index]) }.joined(separator: "\t")) }
 case "output":
     measureOutput(of: pid_t(number(1)), on: arguments[2], seconds: number(3), (4 ..< arguments.count).map(number))
 case "permissions":
