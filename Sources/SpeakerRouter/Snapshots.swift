@@ -1,0 +1,51 @@
+import AppKit
+import SpeakerRouterCore
+import SwiftUI
+
+/// Draws the panel's states off screen, to look at them without a display.
+@MainActor
+enum Snapshots {
+    static func write(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let first = RoutingBoard()
+        let firstBackend = DemoBackend(board: first)
+        save(BoardView(board: first), "1_first_launch", folder)
+
+        let board = RoutingBoard()
+        let backend = DemoBackend(board: board)
+        board.move(.app("us.zoom.xos"), to: .speaker("headphones"))
+        board.move(.app("com.hnc.Discord"), to: .speaker("headphones"))
+        board.move(.app("com.colliderli.iina"), to: .speaker("acer"))
+        save(BoardView(board: board), "2_sorted", folder)
+
+        let chrome = BoardItem.app("com.google.Chrome")
+        save(BoardView(board: board, drag: .init(item: chrome, grip: .zero, pointer: CGPoint(x: 262, y: 206),
+                                                 target: .speaker("mini"), tilt: -5)), "3_dragging", folder)
+        save(BoardView(board: board, drag: .init(item: .app("us.zoom.xos"), grip: .zero, pointer: CGPoint(x: 330, y: 44),
+                                                 target: .everythingElse, tilt: 3)), "4_onto_everything_else", folder)
+        board.setVolume(0.6, of: "us.zoom.xos")
+        save(BoardView(board: board, volume: .app("us.zoom.xos")), "5_volume", folder)
+        backend.setConnected(false, speaker: "headphones")
+        save(BoardView(board: board), "6_unplugged", folder)
+        board.update(permission: .denied)
+        save(BoardView(board: board), "7_permission", folder)
+        withExtendedLifetime((firstBackend, backend)) {}
+    }
+
+    private static func save(_ view: BoardView, _ name: String, _ folder: URL) {
+        let renderer = ImageRenderer(content: view.padding(24).background(Color(white: 0.04)))
+        renderer.scale = 2
+        // The renderer hands back an HDR image, which looks washed out wherever its profile is ignored.
+        guard let image = renderer.cgImage,
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return print("could not draw \(name)") }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let image = context.makeImage() else { return }
+        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        try? data?.write(to: folder.appendingPathComponent(name + ".png"))
+        print(name)
+    }
+}

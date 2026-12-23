@@ -1,0 +1,232 @@
+import AudioToolbox
+import CoreAudio
+import Foundation
+import os
+
+/// Moves one app's sound: a process tap silences the app's native output, a private aggregate
+/// device wraps the chosen speaker, and an IO proc plays the tapped sound there with gain.
+///
+/// Adapted from Fader (MIT, see LICENSE in this folder). Changed here: one output instead of
+/// several, and the tap's own input stream is selected explicitly. A speaker that also has inputs
+/// (a USB headset, BlackHole) puts those first in the aggregate's input list, so reading stream 0
+/// would play the microphone or loop the speaker back into itself.
+///
+/// Threading: setup and teardown run on the main actor; `volume` is read lock-free by the real-time
+/// IO thread. Aligned Float32 loads and stores are atomic on Apple silicon.
+final class ProcessTap: @unchecked Sendable {
+    static let logger = Logger(subsystem: "com.exgota.speaker-router", category: "ProcessTap")
+    /// Every aggregate this app creates starts with this, which keeps it out of the speaker list.
+    static let aggregateNamePrefix = "Speaker Router"
+
+    /// A device that dies and comes back keeps its UID but gets a new object ID, and an aggregate
+    /// stays bound to the dead one, so both are compared.
+    struct Output: Equatable {
+        let uid: String
+        let id: AudioObjectID
+    }
+
+    private nonisolated(unsafe) var _volume: Float
+    /// Gain ramped towards `_volume` per frame to avoid clicks. Real-time thread only.
+    private nonisolated(unsafe) var _currentGain: Float
+    private nonisolated(unsafe) var _rampCoefficient: Float = 0
+
+    var tapID = AudioObjectID.unknown
+    var aggregateID = AudioObjectID.unknown
+    var procID: AudioDeviceIOProcID?
+    var tapDescription: CATapDescription?
+    var idleTask: Task<Void, Never>?
+    var isProcessPlaying = true
+    private let ioQueue = DispatchQueue(label: "com.exgota.speaker-router.io", qos: .userInteractive)
+
+    let processObjectIDs: [AudioObjectID]
+    let output: Output
+    @MainActor var isSuspended = false
+    @MainActor var isHeld = false
+    @MainActor var onOutputResumed: (@MainActor @Sendable () -> Void)?
+    /// The IO could not restart; the tap holds its app silent until replaced.
+    @MainActor var onBroken: (@MainActor @Sendable () -> Void)?
+
+    var volume: Float {
+        get { _volume }
+        set { _volume = max(0, min(1, newValue)) }
+    }
+
+    init(processObjectIDs: [AudioObjectID], output: Output, volume: Float) {
+        self.processObjectIDs = processObjectIDs
+        self.output = output
+        _volume = volume
+        _currentGain = VolumeTaper.gain(position: volume)
+    }
+
+    /// Crossfades with the tap being replaced: that one ramps to zero while this one ramps up over
+    /// the same 30 ms curve. Call before activate().
+    func rampInFromSilence() {
+        _currentGain = 0
+    }
+
+    @MainActor
+    func activate() throws {
+        guard !aggregateID.isValid else { return }
+
+        let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
+        description.uuid = UUID()
+        description.muteBehavior = .mutedWhenTapped
+        description.isPrivate = true
+        description.name = "\(Self.aggregateNamePrefix) tap #\(processObjectIDs.first ?? 0)"
+
+        var tap = AudioObjectID.unknown
+        try checked(AudioHardwareCreateProcessTap(description, &tap), "create process tap")
+        (tapID, tapDescription) = (tap, description)
+
+        let aggregateDescription: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "\(Self.aggregateNamePrefix) aggregate #\(processObjectIDs.first ?? 0)",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: output.uid,
+            kAudioAggregateDeviceClockDeviceKey: output.uid,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output.uid]],
+            kAudioAggregateDeviceTapListKey: [[
+                kAudioSubTapUIDKey: description.uuid.uuidString,
+                kAudioSubTapDriftCompensationKey: true,
+            ]],
+        ]
+        var aggregate = AudioObjectID.unknown
+        try checked(AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &aggregate),
+                    "create aggregate device")
+        aggregateID = aggregate
+
+        guard verifyStreamFormat() else {
+            throw HALError.operation(kAudioDeviceUnsupportedFormatError, "use this speaker's stream format")
+        }
+
+        var proc: AudioDeviceIOProcID?
+        try checked(
+            // @Sendable strips inferred main-actor isolation: the HAL calls this on its real-time
+            // thread. unowned(unsafe) avoids per-buffer refcounting and is safe because teardown
+            // destroys the IO proc, blocking until the callback exits, before deinit.
+            AudioDeviceCreateIOProcIDWithBlock(&proc, aggregateID,
+                                               ioQueue) { @Sendable [unowned(unsafe) self] _, input, _, output, _ in
+                render(input, into: output)
+            },
+            "create IO proc"
+        )
+        procID = proc
+        readOnlyTheTap()
+        try checked(AudioDeviceStart(aggregateID, procID), "start aggregate device")
+        Self.logger.info("Tap \(tap) plays processes \(self.processObjectIDs) through aggregate \(aggregate)")
+    }
+
+    /// Switches off every input stream except the tap's, which is always the last one. Leaving a
+    /// headset's microphone on would light the orange dot and can drop its sound to call quality.
+    @MainActor
+    private func readOnlyTheTap() {
+        guard let procID,
+              let streams = try? aggregateID.readArray(kAudioDevicePropertyStreams,
+                                                       scope: kAudioDevicePropertyScopeInput, of: AudioObjectID.self),
+              streams.count > 1
+        else { return }
+        let flags = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
+        let size = flags + streams.count * MemoryLayout<UInt32>.size
+        let usage = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
+        defer { usage.deallocate() }
+        usage.storeBytes(of: unsafeBitCast(procID, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        usage.storeBytes(of: UInt32(streams.count),
+                         toByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!,
+                         as: UInt32.self)
+        for index in streams.indices {
+            usage.storeBytes(of: index == streams.count - 1 ? 1 : 0,
+                             toByteOffset: flags + index * MemoryLayout<UInt32>.size, as: UInt32.self)
+        }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyIOProcStreamUsage,
+                                                 mScope: kAudioDevicePropertyScopeInput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        let status = AudioObjectSetPropertyData(aggregateID, &address, 0, nil, UInt32(size), usage)
+        if status != noErr { Self.logger.warning("Could not switch off the speaker's own inputs: \(status)") }
+    }
+
+    @MainActor
+    private func verifyStreamFormat() -> Bool {
+        var format = AudioStreamBasicDescription()
+        guard (try? aggregateID.read(kAudioDevicePropertyStreamFormat, scope: kAudioDevicePropertyScopeOutput,
+                                     into: &format)) != nil,
+              format.mFormatID == kAudioFormatLinearPCM,
+              format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+              format.mBitsPerChannel == 32,
+              format.mSampleRate > 0
+        else { return false }
+        _rampCoefficient = 1 - exp(-1 / (Float(format.mSampleRate) * 0.030))
+        return true
+    }
+
+    /// Device churn can kill the aggregate under the tap, which leaves the app silent with nobody
+    /// playing it, so a dead aggregate means rebuild now.
+    @MainActor
+    var isAlive: Bool {
+        guard aggregateID.isValid else { return false }
+        var alive: UInt32 = 0
+        guard (try? aggregateID.read(kAudioDevicePropertyDeviceIsAlive, into: &alive)) != nil else { return false }
+        return alive != 0
+    }
+
+    /// Tears down in the order the HAL requires: stop, IO proc, aggregate, tap. Releasing the tap
+    /// gives the app its native output back.
+    @MainActor
+    func invalidate() {
+        stopIdleLifecycle()
+        Self.destroy(aggregateID: aggregateID, tapID: tapID, procID: procID)
+        procID = nil
+        aggregateID = .unknown
+        tapID = .unknown
+        tapDescription = nil
+    }
+
+    deinit {
+        idleTask?.cancel()
+        Self.destroy(aggregateID: aggregateID, tapID: tapID, procID: procID)
+    }
+
+    private static func destroy(aggregateID: AudioObjectID, tapID: AudioObjectID, procID: AudioDeviceIOProcID?) {
+        if aggregateID.isValid {
+            if let procID {
+                AudioDeviceStop(aggregateID, procID)
+                AudioDeviceDestroyIOProcID(aggregateID, procID)
+            }
+            AudioHardwareDestroyAggregateDevice(aggregateID)
+        }
+        if tapID.isValid {
+            AudioHardwareDestroyProcessTap(tapID)
+        }
+    }
+
+    // MARK: - Real-time path. No allocation, locks, Objective-C, or logging below.
+
+    private func render(_ input: UnsafePointer<AudioBufferList>, into output: UnsafeMutablePointer<AudioBufferList>) {
+        let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let outputs = UnsafeMutableAudioBufferListPointer(output)
+        let gain = TapMix.Gain(current: _currentGain, target: VolumeTaper.gain(position: _volume),
+                               ramp: _rampCoefficient)
+
+        for (index, outBuffer) in outputs.enumerated() {
+            guard let outData = outBuffer.mData else { continue }
+            guard index == 0, let tapped = inputs.last, let inData = tapped.mData else {
+                memset(outData, 0, Int(outBuffer.mDataByteSize))
+                continue
+            }
+            _currentGain = TapMix.mix(
+                input: inData.assumingMemoryBound(to: Float.self),
+                inputLayout: TapMix.Layout(channels: Int(tapped.mNumberChannels),
+                                           count: Int(tapped.mDataByteSize) / MemoryLayout<Float>.size),
+                output: outData.assumingMemoryBound(to: Float.self),
+                outputLayout: TapMix.Layout(channels: Int(outBuffer.mNumberChannels),
+                                            count: Int(outBuffer.mDataByteSize) / MemoryLayout<Float>.size),
+                gain: gain
+            )
+        }
+    }
+}
+
+/// Converts an OSStatus into a thrown HALError with context.
+func checked(_ status: OSStatus, _ what: @autoclosure () -> String) throws {
+    guard status == noErr else { throw HALError.operation(status, what()) }
+}

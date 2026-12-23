@@ -1,0 +1,16 @@
+#!/bin/sh
+# Builds and signs build/Speaker Router.app. macOS ties the audio permission to the signature, so
+# signing with the same certificate each time keeps the permission across rebuilds.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p build
+swift build -c release > build/build.log 2>&1 || { grep -E "^/.*error:|error:" build/build.log | sort -u; exit 1; }
+application="build/Speaker Router.app"
+mkdir -p "$application/Contents/MacOS" "$application/Contents/Resources"
+cp .build/release/SpeakerRouter "$application/Contents/MacOS/"
+cp Resources/Info.plist "$application/Contents/"
+[ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$application/Contents/Resources/"
+identity=$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ { print $2; exit }')
+codesign --force --sign "${identity:--}" "$application"
+codesign --verify --strict "$application"
+echo "$PWD/$application"

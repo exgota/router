@@ -1,0 +1,6 @@
+#!/bin/sh
+# Puts the built app and the audio check tool on the MacBook, where everything is tested.
+set -eu
+cd "$(dirname "$0")/.."
+ssh peer 'mkdir -p ~/Developer/speaker_router_test'
+rsync -a "build/Speaker Router.app" .build/release/audio_route_check scripts/check_routes scripts/record_panel peer:Developer/speaker_router_test/
