@@ -97,7 +97,7 @@ enum Snapshots {
     }
 
     private static func save(_ view: some View, _ name: String, _ folder: URL) {
-        let renderer = ImageRenderer(content: view.padding(24).background(Color(white: 0.04)))
+        let renderer = ImageRenderer(content: view.padding(24).background(Color(white: 0.04)).environment(\.isPicture, true))
         renderer.scale = 2
         // The renderer hands back an HDR image, which looks washed out wherever its profile is ignored.
         guard let image = renderer.cgImage,
@@ -111,4 +111,9 @@ enum Snapshots {
         try? data?.write(to: folder.appendingPathComponent(name + ".png"))
         print(name)
     }
+}
+
+extension EnvironmentValues {
+    /// Drawn for a picture, where AppKit views show up as a warning sign.
+    @Entry var isPicture = false
 }

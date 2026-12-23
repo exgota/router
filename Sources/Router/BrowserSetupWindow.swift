@@ -108,6 +108,7 @@ struct BrowserSetupView: View {
 
 /// The extension's folder, to be picked up like any icon on the board.
 private struct ExtensionHandle: View {
+    @Environment(\.isPicture) private var isPicture
     @State private var isHovered = false
 
     var body: some View {
@@ -115,7 +116,7 @@ private struct ExtensionHandle: View {
             .offset(y: isHovered ? -1.5 : 0)
             .animation(Style.hover, value: isHovered)
             .onHover { isHovered = $0 }
-            .onDrag { NSItemProvider(object: BrowserSetup.extensionFolder as NSURL) } preview: { chip }
+            .overlay { if !isPicture { FolderDrag(folder: BrowserSetup.extensionFolder, preview: chip) } }
             .accessibilityLabel("Router extension")
     }
 
@@ -136,5 +137,45 @@ private struct ExtensionHandle: View {
             .flatMap(NSImage.init(contentsOf:)) ?? NSImage())
             .resizable().interpolation(.high)
             .frame(width: 24, height: 24)
+    }
+}
+
+/// Hands over the folder itself. SwiftUI's own drag hands over a copy in a cache folder, and Chrome
+/// would run the extension from there: updates would never reach it, and it would be gone one day.
+private struct FolderDrag<Preview: View>: NSViewRepresentable {
+    let folder: URL
+    let preview: Preview
+
+    func makeNSView(context: Context) -> Source { Source() }
+
+    func updateNSView(_ view: Source, context: Context) {
+        view.folder = folder
+        view.picture = { [preview] in
+            let renderer = ImageRenderer(content: preview)
+            renderer.scale = view.window?.backingScaleFactor ?? 2
+            return renderer.nsImage
+        }
+    }
+
+    final class Source: NSView, NSDraggingSource {
+        var folder: URL?
+        var picture: () -> NSImage? = { nil }
+        private var press: NSEvent?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { press = event }
+        override func mouseUp(with event: NSEvent) { press = nil }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let press, let folder,
+                  hypot(event.locationInWindow.x - press.locationInWindow.x,
+                        event.locationInWindow.y - press.locationInWindow.y) > 3 else { return }
+            self.press = nil
+            let item = NSDraggingItem(pasteboardWriter: folder as NSURL)
+            item.setDraggingFrame(bounds, contents: picture())
+            beginDraggingSession(with: [item], event: press, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
     }
 }
