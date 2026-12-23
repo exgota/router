@@ -1,0 +1,30 @@
+#!/bin/sh
+# Makes the self-signed certificate and the key that signs updates, once. Whoever has them can publish
+# an update every installed copy trusts, and without them nobody can, so back the folder up.
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/release_settings
+[ -e "$release_folder" ] && { echo "$release_folder exists already. Nothing was changed." >&2; exit 1; }
+umask 077
+mkdir -p "$release_folder"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+password=$(/usr/bin/openssl rand -hex 24)
+printf %s "$password" > "$release_folder/keychain_password"
+/usr/bin/openssl req -x509 -newkey rsa:2048 -sha256 -days 7300 -nodes -config Packaging/signing_certificate.cnf \
+    -keyout "$work/key.pem" -out "$work/certificate.pem" 2>/dev/null
+/usr/bin/openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/certificate.pem" -name "Router" \
+    -passout "pass:$password" -out "$work/identity.p12"
+security create-keychain -p "$password" "$signing_keychain"
+security set-keychain-settings "$signing_keychain"
+security import "$work/identity.p12" -k "$signing_keychain" -P "$password" -T /usr/bin/codesign >/dev/null
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$signing_keychain" >/dev/null
+cat > "$work/make_key.swift" <<'SWIFT'
+import CryptoKit
+let key = Curve25519.Signing.PrivateKey()
+print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())
+SWIFT
+swift "$work/make_key.swift" > "$work/pair"
+cut -d' ' -f1 "$work/pair" | tr -d '\n' > "$update_key"
+echo "Certificate: $(/usr/bin/openssl x509 -in "$work/certificate.pem" -noout -fingerprint -sha1)"
+echo "SUPublicEDKey for Info.plist: $(cut -d' ' -f2 "$work/pair")"

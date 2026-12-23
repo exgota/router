@@ -1,0 +1,37 @@
+#!/bin/sh
+# Builds build/Router.dmg from build/Router.app: the app beside an Applications shortcut.
+# Needs Python 3.10 or later, and the network the first time, for the pinned dmgbuild.
+set -eu
+cd "$(dirname "$0")/.."
+tools=.build/disk-image-tools
+if [ ! -x "$tools/bin/dmgbuild" ]; then
+    for name in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
+        python=$(PATH="$PATH:$HOME/.local/bin" command -v "$name" 2>/dev/null) || continue
+        "$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' && break
+        python=
+    done
+    [ -n "${python:-}" ] || { echo "The disk image needs Python 3.10 or later." >&2; exit 1; }
+    rm -rf "$tools"
+    "$python" -m venv "$tools"
+    "$tools/bin/pip" install --quiet --disable-pip-version-check dmgbuild==1.6.7 ds_store==1.3.3 mac_alias==2.2.3
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# One picture for normal and Retina displays.
+tiffutil -cathidpicheck Packaging/DiskImageBackground.png Packaging/DiskImageBackground@2x.png -out "$work/background.tiff" >/dev/null
+cat > "$work/settings.py" <<SETTINGS
+files = ["$PWD/build/Router.app"]
+symlinks = {"Applications": "/Applications"}
+background = "$work/background.tiff"
+window_rect = ((200, 200), (640, 400))
+icon_size = 128
+text_size = 12
+icon_locations = {"Router.app": (176, 190), "Applications": (464, 190)}
+show_status_bar = show_tab_view = show_toolbar = show_pathbar = show_sidebar = False
+default_view = "icon-view"
+format = "UDZO"
+SETTINGS
+rm -f build/Router.dmg
+"$tools/bin/dmgbuild" -s "$work/settings.py" Router build/Router.dmg >/dev/null
+hdiutil verify -quiet build/Router.dmg
+echo "$PWD/build/Router.dmg"

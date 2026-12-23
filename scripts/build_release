@@ -1,0 +1,48 @@
+#!/bin/sh
+# Builds everything a GitHub release needs into build/release: the disk image for people, the archive
+# and the feed for updates, and their checksums. Publishes nothing.
+#
+# Before a release, raise both versions in Resources/Info.plist and describe it in CHANGELOG.md.
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/release_settings
+version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+address="${DOWNLOAD_ADDRESS:-https://github.com/exgota/router/releases/download/v$version/}"
+[ -f "$update_key" ] || { echo "The update key is missing. scripts/create_release_keys makes one." >&2; exit 1; }
+release=build/release
+rm -rf "$release"
+mkdir -p "$release"
+
+scripts/build_application
+if ! codesign -dvv build/Router.app 2>&1 | grep -qF "Authority=$signing_identity"; then
+    echo "The app is not signed as \"$signing_identity\", so this cannot be released." >&2
+    exit 1
+fi
+notarize() { # with the login saved once by: xcrun notarytool store-credentials router
+    xcrun notarytool submit "$1" --keychain-profile router --wait
+}
+case "$signing_identity" in "Developer ID"*)
+    ditto -c -k --sequesterRsrc --keepParent build/Router.app build/notarization.zip
+    notarize build/notarization.zip
+    xcrun stapler staple build/Router.app
+esac
+scripts/build_disk_image
+case "$signing_identity" in "Developer ID"*)
+    codesign --timestamp --sign "$signing_identity" build/Router.dmg
+    notarize build/Router.dmg
+    xcrun stapler staple build/Router.dmg
+esac
+
+# The feed is made from a folder that holds nothing but the archive.
+ditto -c -k --sequesterRsrc --keepParent build/Router.app "$release/Router-$version.zip"
+# Updates always lead to the newest version, so the feed holds only that one.
+.build/artifacts/sparkle/Sparkle/bin/generate_appcast --ed-key-file "$update_key" --download-url-prefix "$address" \
+    --maximum-deltas 0 -o "$release/appcast.xml" "$release" >/dev/null
+.build/artifacts/sparkle/Sparkle/bin/sign_update --verify --ed-key-file "$update_key" "$release/Router-$version.zip" \
+    "$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$release/appcast.xml" | head -1)"
+mv build/Router.dmg "$release/"
+cp "$release/Router-$version.zip" "$release/Router.zip"
+(cd "$release" && shasum -a 256 Router.dmg Router.zip "Router-$version.zip" appcast.xml > SHA256SUMS.txt)
+echo "Signed as: $signing_identity"
+echo "Gatekeeper: $(spctl -a -vv build/Router.app 2>&1 | tr '\n' ' ')"
+ls -l "$release"

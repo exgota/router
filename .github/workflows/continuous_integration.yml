@@ -1,0 +1,19 @@
+name: Continuous integration
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-26
+    env:
+      # Pinned, so a new runner image cannot change the compiler under the tests.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - name: Unit tests
+        run: swift test
+      - name: Build the app, signed ad hoc
+        run: scripts/build_application
