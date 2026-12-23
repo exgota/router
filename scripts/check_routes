@@ -47,7 +47,12 @@ with QuietMac():
     run("drag", application.pid, "Everything else", NAMES[LOOPBACK])
     time.sleep(1)
     expect_true("drag Everything else: the Mac's output changes", default_speaker() == LOOPBACK, default_speaker())
-    expect("both arrive on BlackHole now", heard(), -12, -12)
+    # Router doesn't touch the high app here. macOS moves it, mostly at once, but once it took over a second.
+    level = heard()
+    for _ in range(4):
+        if level[1] < -60:
+            level = heard()
+    expect("both arrive on BlackHole now", level, -12, -12)
 
     run("drag", application.pid, "tone_low", NAMES[BUILT_IN])
     time.sleep(0.7)
