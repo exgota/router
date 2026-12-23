@@ -279,6 +279,16 @@ public final class RoutingBoard {
         (browsers[browser] ?? []).filter { separateSpeaker(of: $0) == nil }
     }
 
+    /// What fits on a small screen of the tabs inside a browser, in the browser's order. Quiet ones make
+    /// way for those that play or have something to say.
+    public func listedTabs(in browser: BoardApp.ID, atMost limit: Int) -> [BrowserTab] {
+        let tabs = tabsInside(browser)
+        guard tabs.count > limit else { return tabs }
+        let isUrgent = { (tab: BrowserTab) in tab.isPlaying || self.stuckTabs[tab.id] != nil }
+        let listed = Set((tabs.filter(isUrgent) + tabs.filter { !isUrgent($0) }).prefix(limit).map(\.id))
+        return tabs.filter { listed.contains($0.id) }
+    }
+
     public func speaker(ofBrowser id: BoardApp.ID) -> Speaker.ID? {
         apps.first { $0.id == id }.flatMap { speaker(of: $0) } ?? defaultSpeaker
     }

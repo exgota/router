@@ -95,6 +95,34 @@ enum Snapshots {
         single.update(speakers: [DemoBackend.speakers[2]], defaultSpeaker: "mini")
         save(BoardView(board: single, notice: .guide(.oneSpeaker)), "first_run_1b_one_speaker", folder)
         withExtendedLifetime((silentBackend, backend, singleBackend, first)) {}
+        saveExtremes(in: folder)
+    }
+
+    /// Nothing at all, and far too much.
+    private static func saveExtremes(in folder: URL) {
+        let chrome = "com.google.Chrome"
+        let quiet = RoutingBoard()
+        let quietBackend = DemoBackend(board: quiet)
+        quiet.update(apps: [])
+        quiet.update(tabs: nil, of: chrome)
+        save(BoardView(board: quiet), "nothing_plays", folder)
+        quiet.update(speakers: [], defaultSpeaker: nil)
+        save(BoardView(board: quiet, notice: .noSpeaker), "no_speaker", folder)
+
+        let crowded = RoutingBoard()
+        let crowdedBackend = DemoBackend(board: crowded)
+        let speakers = DemoBackend.speakers + [
+            Speaker(id: "bose", name: "Bose QuietComfort Ultra Headphones", symbol: "headphones", hasVolume: true),
+            Speaker(id: "second", name: "Acer XFA240", symbol: "display", hasVolume: false),
+        ]
+        crowded.update(speakers: speakers, defaultSpeaker: "pa")
+        crowded.update(apps: DemoBackend.apps + (1 ... 9).map { BoardApp(id: "exe:/pretend/\($0)", name: "App \($0)", isPlaying: $0 < 4) })
+        crowded.update(tabs: (1 ... 24).map {
+            BrowserTab(id: "\(chrome)|demo:\($0)", browser: chrome, title: "Video number \($0) with a title that is far too long for one line",
+                       site: "example.com", icon: nil, isPlaying: $0 == 23)
+        }, of: chrome)
+        save(BoardView(board: crowded, open: .browser(chrome)), "crowded", folder)
+        withExtendedLifetime((quietBackend, crowdedBackend)) {}
     }
 
     private static func save(_ view: some View, _ name: String, _ folder: URL) {

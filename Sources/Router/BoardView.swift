@@ -56,7 +56,7 @@ struct BoardView: View {
                         drawer(in: row)
                     }
                 }
-                if let notice { NoticeStrip(notice: notice, act: act).animation(motion, value: notice.title) }
+                if let notice { NoticeStrip(notice: notice, isFirst: rows.isEmpty, act: act).animation(motion, value: notice.title) }
             }
             .background(Style.panel)
             .clipShape(.rect(cornerRadius: Style.corner, style: .continuous))
@@ -307,7 +307,10 @@ struct BoardView: View {
         switch open {
         case let .speaker(id): return rows.first { $0.id == id && $0.isConnected }.map { .init(row: $0.id) }
         case let .browser(id):
-            return rows.first { $0.items.contains(.app(id)) }.map { .init(row: $0.id, tabs: board.tabsInside(id).map(\.id)) }
+            let tabs = board.listedTabs(in: id, atMost: BoardLayout.Drawer.mostTabs)
+            return rows.first { $0.items.contains(.app(id)) }.map {
+                .init(row: $0.id, tabs: tabs.map(\.id), unlisted: board.tabsInside(id).count - tabs.count)
+            }
         case nil: return nil
         }
     }
@@ -331,6 +334,8 @@ struct BoardView: View {
                         }
                     } else if drawer.tabs.isEmpty {
                         BrowserLine(text: "Tabs show up here when they play something.") {}
+                    } else if drawer.unlisted > 0 {
+                        BrowserLine(text: "\(drawer.unlisted) more, shown when they play.") {}
                     }
                 }
             case nil: EmptyView()

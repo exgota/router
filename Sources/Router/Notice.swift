@@ -25,6 +25,8 @@ extension Notice {
     static let misplaced = Notice(title: "Move Router to Applications.", detail: "From the disk image it can't update itself.",
                                   choices: [.init(title: "Move", isMain: true, action: .moveToApplications)])
 
+    static let noSpeaker = Notice(title: "No speaker is connected.", detail: "Connect one and it shows up here.")
+
     static func update(_ version: String) -> Notice {
         Notice(title: "Version \(version) is ready.", detail: "Takes a second. Every app stays on its speaker.",
                choices: [.init(title: "Restart", isMain: true, action: .restart)])
@@ -74,6 +76,7 @@ extension Notice {
 
 struct NoticeStrip: View {
     let notice: Notice
+    let isFirst: Bool
     let act: (Notice.Action) -> Void
 
     var body: some View {
@@ -99,7 +102,7 @@ struct NoticeStrip: View {
         .padding(.leading, BoardLayout.nameInset)
         .padding(.trailing, BoardLayout.sideInset)
         .frame(width: BoardLayout.width, height: notice.height, alignment: .topLeading)
-        .overlay(alignment: .top) { Hairline() }
+        .overlay(alignment: .top) { if !isFirst { Hairline() } }
         .accessibilityElement(children: .contain)
     }
 }

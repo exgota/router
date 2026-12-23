@@ -65,12 +65,11 @@ final class PanelController: NSObject {
     private var isPinned: Bool { firstRun.map { $0.step != .finished } ?? false }
 
     func show() {
-        guard !presence.isShown else { return }
+        guard !presence.isShown, let (anchor, screen) = place else { return }
         panel?.orderOut(nil)
         let view = PanelView(board: board, firstRun: firstRun, updates: updates, act: { [weak self] in self?.act($0) },
                              setUpBrowser: { [weak self] in self?.setUp($0) },
                              heightChanged: { [weak self] in self?.boardHeight = $0 }, close: { [weak self] in self?.hide() })
-        let (anchor, screen) = place
         // As tall as the screen allows, because rows and drawers come and go. The empty part is
         // transparent.
         let height = anchor.minY - 6 - screen.minY
@@ -104,14 +103,14 @@ final class PanelController: NSObject {
     }
 
     /// Under the icon. A full menu bar hides icons behind the notch, and then the panel opens at the
-    /// top right.
-    private var place: (anchor: NSRect, screen: NSRect) {
+    /// top right. Nil on a Mac without a screen.
+    private var place: (anchor: NSRect, screen: NSRect)? {
         if let button = statusItem.button, let window = button.window, let screen = window.screen {
             let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
             let isBehindNotch = screen.auxiliaryTopRightArea.map { anchor.minX < $0.minX && anchor.maxX > (screen.auxiliaryTopLeftArea?.maxX ?? 0) }
             if screen.frame.intersects(anchor), isBehindNotch != true { return (anchor, screen.visibleFrame) }
         }
-        let screen = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        guard let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return nil }
         return (NSRect(x: screen.maxX, y: screen.maxY, width: 0, height: 0), screen)
     }
 
@@ -230,6 +229,7 @@ private struct PanelView: View {
 
     private var notice: Notice? {
         if Relocation.isNeeded { return .misplaced }
+        if board.connected.isEmpty { return .noSpeaker }
         if let guide = firstRun?.guide { return .guide(guide, opensAtLogin: opensAtLogin) }
         return .permission(board.permission) ?? updates?.readyVersion.map(Notice.update)
     }

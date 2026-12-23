@@ -64,6 +64,8 @@ a new version.
   so.
 - Some tabs that were open before the extension have to be reloaded once. The panel has a button for it.
 - Router has no volume per app. Most apps and sites have their own.
+- A monitor that has no volume in macOS is at full volume whenever Router isn't running.
+- Two speakers with the same name look the same in the panel, and a Chrome tab can only go to one of them.
 - An app that normally plays on a device with more than two channels, like a larger audio interface,
   gets quieter when you move it.
 - On macOS 26, a moved app can drop out now and then, usually for less than two seconds, and for up to

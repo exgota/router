@@ -29,7 +29,11 @@ struct BoardLayout: Equatable {
     struct Drawer: Equatable {
         let row: Speaker.ID
         var tabs: [BrowserTab.ID] = []
-        var lines: Int { max(1, tabs.count) }
+        /// Tabs that did not fit, which have a line together.
+        var unlisted = 0
+        var lines: Int { max(1, tabs.count + (unlisted > 0 ? 1 : 0)) }
+        /// Keeps the panel shorter than a laptop's screen.
+        static let mostTabs = 9
     }
 
     struct Row: Equatable, Identifiable {

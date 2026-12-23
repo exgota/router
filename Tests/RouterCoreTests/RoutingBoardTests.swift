@@ -70,6 +70,17 @@ final class RoutingBoardTests: XCTestCase {
         XCTAssertTrue(backend.tabs.isEmpty)
     }
 
+    func testALongListKeepsTheTabsThatPlayInTheBrowsersOrder() {
+        let (board, _) = makeBoard()
+        let tabs = (1 ... 20).map {
+            BrowserTab(id: "long:\($0)", browser: chromeID, title: "\($0)", site: "example.com", icon: nil, isPlaying: $0 == 7 || $0 == 19)
+        }
+        board.update(tabs: tabs, of: chromeID)
+        board.tabIsStuck("long:12", .reload)
+        XCTAssertEqual(board.listedTabs(in: chromeID, atMost: 5).map(\.title), ["1", "2", "7", "12", "19"])
+        XCTAssertEqual(board.listedTabs(in: chromeID, atMost: 20).count, 20)
+    }
+
     func testTabComesOutAgainWhenOnlyTheMacsOutputWasOnItsSpeaker() {
         let (board, backend) = makeBoard()
         board.move(.tab(lofi), to: .speaker("mini"))

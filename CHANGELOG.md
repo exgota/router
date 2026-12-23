@@ -9,6 +9,8 @@
 - A tab that can't be moved because it was open before the extension has a Reload button.
 - A tab on the same speaker as Chrome stays inside Chrome's icon.
 - App icons have no light border any more.
+- A long list of Chrome tabs no longer runs off the screen: the ones that play come first.
+- A Mac without any speaker gets a message instead of an empty panel.
 
 This version comes with a new Chrome extension. Click Chrome in Router and press Set up to replace the
 old one.
