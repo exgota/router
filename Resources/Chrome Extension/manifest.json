@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Router",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Lets the Router app send each tab to its own speaker.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtjhj1P2LdFZLiv/eCwKWO4/Vj9WOF9in608QQe1z2eljmF10oajX5DhwY2luizRhvjk6vk7CZIl/SoWzDfI6AUsz30rCV7O1RViAaRzT0f/IlCZRcKmJJLMnVcZ0wEznVXpgYKikb9Zn25rrmFF6MJTOUzJ6pbpOqAMHS0sUJ+aaaItzUF5tFSKr5z2dhGdxTkJ9yq+8iPbDauJmWczEi9eoA4n6nusXpOY17+DcjO4/G7VcOyIWHp4RIiX5ZLn7Xqh8Ot8WEe4JVvcxUBwsL4AQtY+fVxU46SHyvsBHPIc76ZOOhNN3uC7pBZrRWf2WIWJCPKOQo9UflhAQEPZtxQIDAQAB",
   "minimum_chrome_version": "116",

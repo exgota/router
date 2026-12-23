@@ -5,18 +5,19 @@ import Foundation
 final class BrowserLink {
     private struct Connection {
         let browser: BoardApp.ID
-        var tabs: [BrowserTab] = []
+        /// Nil until the extension has reported them, and for an extension of another version.
+        var tabs: [BrowserTab]?
     }
 
     /// Two profiles of one browser are two connections.
     private var connections: [Int32: Connection] = [:]
     private let writing = DispatchQueue(label: "com.exgota.router.browser")
     private let onTabs: (BoardApp.ID, [BrowserTab]?) -> Void
-    private let onStuck: (BrowserTab.ID, StuckReason) -> Void
+    private let onStuck: (BrowserTab.ID, StuckReason, String) -> Void
     private let onMoved: (BrowserTab.ID) -> Void
 
     /// `onTabs` gets a browser's tabs, or nil when it is gone.
-    init(onTabs: @escaping (BoardApp.ID, [BrowserTab]?) -> Void, onStuck: @escaping (BrowserTab.ID, StuckReason) -> Void,
+    init(onTabs: @escaping (BoardApp.ID, [BrowserTab]?) -> Void, onStuck: @escaping (BrowserTab.ID, StuckReason, String) -> Void,
          onMoved: @escaping (BrowserTab.ID) -> Void) {
         self.onTabs = onTabs
         self.onStuck = onStuck
@@ -41,7 +42,10 @@ final class BrowserLink {
             let decoder = JSONDecoder()
             if let first = BrowserMessages.read(from: descriptor),
                let hello = try? decoder.decode(BrowserMessages.Hello.self, from: first), !hello.browser.isEmpty {
-                onMain { $0.connections[descriptor] = Connection(browser: hello.browser) }
+                onMain {
+                    $0.connections[descriptor] = Connection(browser: hello.browser)
+                    $0.send(.init(version: BrowserMessages.extensionVersion), to: descriptor)
+                }
                 while let message = BrowserMessages.read(from: descriptor) {
                     guard let report = try? decoder.decode(BrowserMessages.Report.self, from: message) else { continue }
                     onMain { $0.received(report, from: descriptor) }
@@ -54,13 +58,14 @@ final class BrowserLink {
     private func received(_ report: BrowserMessages.Report, from descriptor: Int32) {
         guard let browser = connections[descriptor]?.browser else { return }
         if let tabs = report.tabs {
-            connections[descriptor]?.tabs = tabs.map {
+            let isCurrent = BrowserMessages.extensionVersion == nil || report.version == BrowserMessages.extensionVersion
+            connections[descriptor]?.tabs = !isCurrent ? nil : tabs.map {
                 BrowserTab(id: "\(browser)|\($0.id)", browser: browser, title: $0.title, site: $0.site,
                            icon: Data(base64Encoded: $0.icon), isPlaying: $0.isPlaying)
             }
             reportTabs(of: browser)
         }
-        if let stuck = report.stuck { onStuck("\(browser)|\(stuck.id)", stuck.reason) }
+        if let stuck = report.stuck { onStuck("\(browser)|\(stuck.id)", stuck.reason, stuck.problem) }
         if let moved = report.moved { onMoved("\(browser)|\(moved)") }
     }
 
@@ -72,18 +77,32 @@ final class BrowserLink {
     }
 
     private func reportTabs(of browser: BoardApp.ID) {
-        let mine = connections.sorted { $0.key < $1.key }.map(\.value).filter { $0.browser == browser }
-        onTabs(browser, mine.isEmpty ? nil : mine.flatMap(\.tabs))
+        let mine = connections.sorted { $0.key < $1.key }.map(\.value).filter { $0.browser == browser }.compactMap(\.tabs)
+        onTabs(browser, mine.isEmpty ? nil : mine.flatMap(\.self))
     }
 
     /// Each extension picks out its own tabs.
-    func send(_ sounds: [BrowserTab.ID: BrowserMessages.Orders.Sound]) {
-        for (descriptor, connection) in connections {
-            let prefix = connection.browser + "|"
-            let mine = sounds.filter { $0.key.hasPrefix(prefix) }.map { (String($0.key.dropFirst(prefix.count)), $0.value) }
-            let orders = BrowserMessages.Orders(sounds: Dictionary(uniqueKeysWithValues: mine))
-            guard let message = try? JSONEncoder().encode(orders) else { continue }
-            writing.async { BrowserMessages.write(message, to: descriptor) }
+    func send(_ speakers: [BrowserTab.ID: String]) {
+        for (descriptor, connection) in connections where connection.tabs != nil {
+            let mine = speakers.compactMap { tab, speaker in Self.tab(tab, of: connection).map { ($0, speaker) } }
+            send(.init(sounds: Dictionary(uniqueKeysWithValues: mine)), to: descriptor)
         }
+    }
+
+    func reload(_ tab: BrowserTab.ID) {
+        for (descriptor, connection) in connections {
+            if let id = Self.tab(tab, of: connection) { send(.init(reload: id), to: descriptor) }
+        }
+    }
+
+    /// What the extension calls it. Nil for a tab of another browser.
+    private static func tab(_ id: BrowserTab.ID, of connection: Connection) -> String? {
+        let prefix = connection.browser + "|"
+        return id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : nil
+    }
+
+    private func send(_ orders: BrowserMessages.Orders, to descriptor: Int32) {
+        guard let message = try? JSONEncoder().encode(orders) else { return }
+        writing.async { BrowserMessages.write(message, to: descriptor) }
     }
 }

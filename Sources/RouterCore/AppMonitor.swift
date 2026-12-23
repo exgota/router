@@ -8,6 +8,8 @@ final class AppMonitor {
     struct Entry: Equatable {
         let app: BoardApp
         let processObjectIDs: [AudioObjectID]
+        /// Where it plays right now, before any tap.
+        let speakers: Set<Speaker.ID>
     }
 
     /// Apps heard since they were launched. They stay listed between songs, until they quit.
@@ -39,9 +41,7 @@ final class AppMonitor {
             group.objects.append(object)
             if object.readProcessIsRunningOutput() {
                 group.isPlaying = true
-                let devices = (try? object.readArray(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput,
-                                                     of: AudioObjectID.self)) ?? []
-                group.speakers.formUnion(devices.compactMap { try? $0.readDeviceUID() })
+                group.speakers.formUnion(object.readSpeakersInUse())
             }
             groups[identity.key] = group
         }
@@ -56,7 +56,7 @@ final class AppMonitor {
             let own = browsers.contains(key) ? nil
                 : ownSpeaker(of: key, playingOn: group.speakers, defaultSpeaker: defaultSpeaker)
             let app = BoardApp(id: key, name: group.identity.name, isPlaying: group.isPlaying, ownSpeaker: own)
-            entries.append(Entry(app: app, processObjectIDs: group.objects.sorted()))
+            entries.append(Entry(app: app, processObjectIDs: group.objects.sorted(), speakers: group.speakers))
         }
         // By name, so an icon never moves just because it went quiet.
         return entries.sorted { $0.app.name.localizedCaseInsensitiveCompare($1.app.name) == .orderedAscending }

@@ -242,7 +242,7 @@ private struct PanelView: View {
         }
     }
 
-    private var opened: BoardView.VolumeTarget? {
-        firstRun?.step == .tab ? .app("com.google.Chrome") : nil
+    private var opened: BoardView.Opened? {
+        firstRun?.step == .tab ? .browser("com.google.Chrome") : nil
     }
 }

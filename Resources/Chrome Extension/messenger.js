@@ -1,7 +1,5 @@
 // The page's own code cannot talk to the extension; this passes on "something started playing".
-if (!self.isRouterListening) {
-  self.isRouterListening = true;
-  document.addEventListener("exgota-router-sound", () => {
-    chrome.runtime?.sendMessage("sound").catch(() => {});
-  });
-}
+// When the extension starts again, the page still has the old listener, which reaches nobody.
+document.removeEventListener("exgota-router-sound", self.routerListener);
+self.routerListener = () => { chrome.runtime?.sendMessage("sound").catch(() => {}); };
+document.addEventListener("exgota-router-sound", self.routerListener);

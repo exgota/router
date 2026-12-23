@@ -34,7 +34,13 @@ extension ProcessTap {
     /// Safe to call away from the main actor. Core Audio property reads are
     /// synchronous IPC and can take milliseconds even though they use no CPU.
     nonisolated var hasRunningOutput: Bool {
-        processObjectIDs.contains(where: { $0.readProcessIsRunningOutput() })
+        switch processes {
+        case let .only(ids): ids.contains { $0.readProcessIsRunningOutput() }
+        case let .allBut(ids, speaker):
+            ((try? AudioObjectID.readProcessList()) ?? []).contains { process in
+                !ids.contains(process) && process.readSpeakersInUse().contains(speaker)
+            }
+        }
     }
 
     @MainActor

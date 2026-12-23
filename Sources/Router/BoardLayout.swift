@@ -24,12 +24,12 @@ struct BoardLayout: Equatable {
     /// What is seen between two icons, and between "Everything else" and an icon.
     static let gap: CGFloat = 8
 
-    /// What is open under a row: a volume slider, and for a browser its tabs.
+    /// What is open under a row: the speaker's volume, or a browser's tabs. A browser without any has
+    /// a line that says what to do.
     struct Drawer: Equatable {
         let row: Speaker.ID
         var tabs: [BrowserTab.ID] = []
-        var offersSetup = false
-        var lines: Int { 1 + tabs.count + (offersSetup ? 1 : 0) }
+        var lines: Int { max(1, tabs.count) }
     }
 
     struct Row: Equatable, Identifiable {
@@ -61,7 +61,7 @@ struct BoardLayout: Equatable {
             self.rows.append(Row(id: row.id, frame: CGRect(x: 0, y: top, width: Self.width, height: height), iconLines: iconLines))
             place(row, top: top + Self.rowPadding, lines: iconLines, chipWidth: chipWidth)
             for (index, tab) in (open?.tabs ?? []).enumerated() {
-                let line = CGRect(x: 6, y: top + Self.rowPadding + CGFloat(iconLines + 1 + index) * Self.lineHeight,
+                let line = CGRect(x: 6, y: top + Self.rowPadding + CGFloat(iconLines + index) * Self.lineHeight,
                                   width: Self.width - 12, height: Self.lineHeight)
                 tabLines[tab] = line
                 // A tab that is held over another speaker already has its place there.

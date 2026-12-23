@@ -58,10 +58,23 @@ public struct BrowserTab: Identifiable, Hashable, Sendable {
     }
 }
 
+/// How loud a speaker is set in macOS, for one that has a volume of its own.
+public struct HardwareVolume: Equatable, Sendable {
+    public var level: Float
+    public var isMuted: Bool
+
+    public init(level: Float, isMuted: Bool = false) {
+        self.level = level
+        self.isMuted = isMuted
+    }
+}
+
 /// Why a tab's sound could not be moved.
 public enum StuckReason: String, Decodable, Sendable {
     /// Its player belongs to another site, the page has no https, or Chrome lets no extension in there.
     case page
+    /// The tab was open before the extension, which cannot reach what plays in it. A reload helps.
+    case reload
     /// The speaker is a microphone too, and macOS is asking whether the browser may use that one.
     /// The tab moves as soon as there is an answer, whatever it is.
     case asking
@@ -84,25 +97,23 @@ public enum BoardItem: Hashable, Sendable {
 public struct Route: Equatable, Sendable {
     public var speaker: Speaker.ID
     public var volume: Float
-    /// Take only what the app plays on this speaker, because a tab of it plays on another one.
+    /// Take only what plays on this speaker. For an app that is one with a tab on another speaker.
     public var source: Speaker.ID?
+    /// For a whole speaker: the apps on it that have a tap of their own.
+    public var excluded: Set<BoardApp.ID> = []
 
     /// What one tap is for.
     public enum Key: Hashable, Sendable {
         case app(BoardApp.ID)
-        /// Tabs that were pulled out onto a speaker and are boosted there.
-        case tabs(of: BoardApp.ID, on: Speaker.ID)
-
-        var app: BoardApp.ID {
-            switch self { case let .app(id), let .tabs(of: id, on: _): id }
-        }
+        /// Everything that plays on this speaker by itself, when only this app can make it louder or
+        /// quieter.
+        case speaker(Speaker.ID)
     }
 }
 
-/// What the browser itself has to do with a tab, or this app with its tune.
-public struct TabSound: Equatable, Sendable {
+/// The first run's sample, which this app plays itself.
+public struct TuneSound: Equatable, Sendable {
     public var speaker: Speaker.ID
-    /// At most 1. A page cannot make itself louder, so a boost is a tap's work.
     public var gain: Float
 }
 
@@ -128,11 +139,13 @@ public enum CapturePermission: Sendable {
 public protocol RoutingBackend: AnyObject {
     func setDefaultSpeaker(_ id: Speaker.ID)
     func setRoutes(_ routes: [Route.Key: Route])
-    func setTabs(_ sounds: [BrowserTab.ID: TabSound])
+    /// Tabs their browser has to put on a speaker itself.
+    func setTabs(_ tabs: [BrowserTab.ID: Speaker.ID])
+    func reloadTab(_ id: BrowserTab.ID)
     /// Nil for silence.
-    func setTune(_ tune: TabSound?)
-    func volume(ofSpeaker id: Speaker.ID) -> Float?
-    func setVolume(_ volume: Float, ofSpeaker id: Speaker.ID)
+    func setTune(_ tune: TuneSound?)
+    /// The speaker's own volume, from 0 to 1.
+    func setHardwareVolume(_ volume: Float, of id: Speaker.ID)
     func requestPermission()
 }
 
@@ -150,8 +163,9 @@ public final class RoutingBoard {
         /// Every speaker seen so far, in the order it was first seen, so rows never change places.
         public var speakers: [Speaker] = []
         public var placements: [BoardApp.ID: Placement] = [:]
-        /// Of apps and of tabs.
-        public var volumes: [String: Float] = [:]
+        /// How loud this app makes a speaker: a boost above 1, and all of it for one without a volume
+        /// of its own.
+        public var levels: [Speaker.ID: Float] = [:]
         /// Tabs that were pulled out of their browser.
         public var tabs: [BrowserTab.ID: Speaker.ID] = [:]
         public init() {}
@@ -160,8 +174,8 @@ public final class RoutingBoard {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             speakers = try values.decode([Speaker].self, forKey: .speakers)
             placements = try values.decode([BoardApp.ID: Placement].self, forKey: .placements)
-            volumes = try values.decode([String: Float].self, forKey: .volumes)
-            // Older versions did not have tabs.
+            // Older versions had no levels, and the first ones no tabs.
+            levels = try values.decodeIfPresent([Speaker.ID: Float].self, forKey: .levels) ?? [:]
             tabs = try values.decodeIfPresent([BrowserTab.ID: Speaker.ID].self, forKey: .tabs) ?? [:]
         }
     }
@@ -174,6 +188,12 @@ public final class RoutingBoard {
     public private(set) var browsers: [BoardApp.ID: [BrowserTab]] = [:]
     public private(set) var stuckTabs: [BrowserTab.ID: StuckReason] = [:]
     private var arrivedTabs: Set<BrowserTab.ID> = []
+    /// Where a tab was meant to go that has to be reloaded first.
+    private var wantedSpeakers: [BrowserTab.ID: Speaker.ID] = [:]
+    /// Of the connected speakers that have a volume.
+    public private(set) var hardwareVolumes: [Speaker.ID: HardwareVolume] = [:]
+    /// Speakers whose volume was just set here. Some take a moment to report it.
+    @ObservationIgnored private var settling: [Speaker.ID: Date] = [:]
     public private(set) var memory: Memory
     public private(set) var permission: CapturePermission = .granted
 
@@ -248,9 +268,10 @@ public final class RoutingBoard {
 
     public func tab(_ id: BrowserTab.ID) -> BrowserTab? { browsers.values.joined().first { $0.id == id } }
 
-    /// Where a tab was pulled out to. Nil while it plays along with its browser.
+    /// Where a tab was pulled out to. Nil while it plays where its browser plays.
     public func separateSpeaker(of tab: BrowserTab) -> Speaker.ID? {
-        memory.tabs[tab.id].flatMap { connected.contains($0) ? $0 : nil }
+        guard let id = memory.tabs[tab.id], connected.contains(id), id != speaker(ofBrowser: tab.browser) else { return nil }
+        return id
     }
 
     /// The tabs that play wherever their browser plays, in the browser's order.
@@ -269,36 +290,17 @@ public final class RoutingBoard {
         (browsers[browser.id] ?? []).contains { tab in separateSpeaker(of: tab).map { $0 == native } ?? false }
     }
 
-    /// Tabs whose browser has to put them on their speaker, one by one.
-    private var separateTabs: [(tab: BrowserTab, speaker: Speaker.ID, volume: Float)] {
-        var tabs = browsers.values.joined().compactMap { tab in
-            separateSpeaker(of: tab).map { (tab, $0, volume(of: tab.id)) }
-        }
+    /// What browsers have to do themselves: tabs, and the speaker each one goes to. Tabs that are not
+    /// listed play normally.
+    public var movedTabs: [BrowserTab.ID: Speaker.ID] {
+        var moved: [BrowserTab.ID: Speaker.ID] = [:]
+        for tab in browsers.values.joined() { moved[tab.id] = separateSpeaker(of: tab) }
         for app in apps where browsers[app.id] != nil {
             guard let move = neededMove(of: app), movesTabByTab(app, from: move.native) else { continue }
-            tabs += tabsInside(app.id).map { ($0, move.target, move.volume) }
+            for tab in tabsInside(app.id) { moved[tab.id] = move.target }
         }
-        return tabs
+        return moved
     }
-
-    /// How far a browser's tabs on each speaker are boosted: as far as the loudest one of them. The
-    /// others are turned down by the same amount in their page.
-    private var tabBoosts: [Route.Key: Float] {
-        let boosted = separateTabs.filter { $0.volume > 1 }.map { (Route.Key.tabs(of: $0.tab.browser, on: $0.speaker), $0.volume) }
-        return Dictionary(boosted, uniquingKeysWith: max)
-    }
-
-    /// What browsers have to do themselves. Tabs that are not listed play normally.
-    public var tabSounds: [BrowserTab.ID: TabSound] {
-        let boosts = tabBoosts
-        return Dictionary(uniqueKeysWithValues: separateTabs.map { tab, speaker, volume in
-            let boost = boosts[.tabs(of: tab.browser, on: speaker)] ?? 1
-            return (tab.id, TabSound(speaker: speaker, gain: VolumeTaper.gain(position: volume) / VolumeTaper.gain(position: boost)))
-        })
-    }
-
-    /// Of an app, or of a tab that was pulled out.
-    public func volume(of id: String) -> Float { memory.volumes[id] ?? 1 }
 
     /// Taps are needed only for sound that would otherwise come out somewhere else, too loud or too quiet.
     public var routes: [Route.Key: Route] {
@@ -306,19 +308,68 @@ public final class RoutingBoard {
         for app in apps {
             guard let move = neededMove(of: app), !movesTabByTab(app, from: move.native) else { continue }
             let hasPulledTabs = (browsers[app.id] ?? []).contains { separateSpeaker(of: $0) != nil }
-            routes[.app(app.id)] = Route(speaker: move.target, volume: move.volume, source: hasPulledTabs ? move.native : nil)
+            routes[.app(app.id)] = Route(speaker: move.target, volume: level(of: move.target), source: hasPulledTabs ? move.native : nil)
         }
-        for case let (.tabs(browser, speaker), boost) in tabBoosts {
-            routes[.tabs(of: browser, on: speaker)] = Route(speaker: speaker, volume: boost, source: speaker)
+        for id in connected where level(of: id) != 1 {
+            let excluded = apps.map(\.id).filter { app in
+                routes[.app(app)].map { $0.source == nil || $0.source == id } ?? false
+            }
+            routes[.speaker(id)] = Route(speaker: id, volume: level(of: id), source: id, excluded: Set(excluded))
         }
         return routes
     }
 
-    private func neededMove(of app: BoardApp) -> (target: Speaker.ID, volume: Float, native: Speaker.ID?)? {
+    private func neededMove(of app: BoardApp) -> (target: Speaker.ID, native: Speaker.ID?)? {
         guard app.id != BoardApp.tune, let target = speaker(of: app) else { return nil }
         let native = app.ownSpeaker ?? defaultSpeaker
-        let volume = volume(of: app.id)
-        return target != native || volume != 1 ? (target, volume, native) : nil
+        return target != native ? (target, native) : nil
+    }
+
+    // MARK: - Volume
+
+    /// From 0 to `loudest`. Up to 1 it is the speaker's own volume, the same one as in Control Center,
+    /// and above that a boost on top of it. A speaker without a volume gets all of it from this app.
+    public func volume(of id: Speaker.ID) -> Float {
+        guard let hardware = hardwareVolumes[id] else { return memory.levels[id] ?? 1 }
+        if hardware.isMuted { return 0 }
+        return max(hardware.level, level(of: id) > 1 ? level(of: id) : 0)
+    }
+
+    public func setVolume(_ volume: Float, of id: Speaker.ID) {
+        guard connected.contains(id) else { return }
+        // The slider catches at 100, where the sound is left as it is and needs no tap.
+        let volume = abs(volume - 1) < 0.04 ? 1 : max(0, min(Self.loudest, volume))
+        if let hardware = hardwareVolumes[id] {
+            let wanted = HardwareVolume(level: min(1, volume))
+            if hardware != wanted {
+                hardwareVolumes[id] = wanted
+                settling[id] = Date(timeIntervalSinceNow: 1)
+                backend?.setHardwareVolume(wanted.level, of: id)
+            }
+            memory.levels[id] = volume > 1 ? volume : nil
+        } else {
+            memory.levels[id] = volume == 1 ? nil : volume
+        }
+        commit()
+    }
+
+    /// What this app does to a speaker's sound. 1 is nothing.
+    private func level(of id: Speaker.ID) -> Float {
+        let level = memory.levels[id] ?? 1
+        return hardwareVolumes[id] == nil ? level : max(1, level)
+    }
+
+    /// Someone turned a speaker up or down elsewhere, with the keys or in Control Center. A boost only
+    /// makes sense at full volume, so turning it down there ends it.
+    public func update(hardwareVolumes volumes: [Speaker.ID: HardwareVolume], now: Date = Date()) {
+        settling = settling.filter { $0.value > now }
+        var next = volumes
+        for id in settling.keys where volumes[id] != nil { next[id] = hardwareVolumes[id] }
+        let isNew = Set(next.keys) != Set(hardwareVolumes.keys)
+        if next != hardwareVolumes { hardwareVolumes = next }
+        let lowered = memory.levels.keys.filter { id in next[id].map { !$0.isMuted && $0.level < 0.99 } ?? false }
+        lowered.forEach { memory.levels[$0] = nil }
+        if !lowered.isEmpty { commit() } else if isNew { route() }
     }
 
     // MARK: - The first run
@@ -339,7 +390,6 @@ public final class RoutingBoard {
     func offerTune(_ isOffered: Bool) {
         guard isOffered != (tune != nil) else { return }
         memory.placements[BoardApp.tune] = nil
-        memory.volumes[BoardApp.tune] = nil
         if isOffered {
             apps.insert(BoardApp(id: BoardApp.tune, name: "Sample tune", isPlaying: false), at: 0)
         } else {
@@ -383,24 +433,26 @@ public final class RoutingBoard {
             guard let tab = tab(id) else { return }
             stuckTabs[id] = nil
             arrivedTabs.remove(id)
-            if speaker == self.speaker(ofBrowser: tab.browser) { putBack(id) } else { memory.tabs[id] = speaker }
+            memory.tabs[id] = speaker == self.speaker(ofBrowser: tab.browser) ? nil : speaker
         case (.everythingElse, .everythingElse), (.tab, .everythingElse):
             return
+        }
+        // A browser that is put on a tab's speaker takes the tab in, and from then on along.
+        for tab in browsers.values.joined() where item == .everythingElse || item == .app(tab.browser) {
+            if memory.tabs[tab.id] == speaker(ofBrowser: tab.browser) { memory.tabs[tab.id] = nil }
         }
         commit()
     }
 
-    /// Of an app, or of a tab that was pulled out.
-    public func setVolume(_ volume: Float, of id: String) {
-        // The slider catches at 100, where the sound is left as it is and an app needs no tap.
-        memory.volumes[id] = abs(volume - 1) < 0.04 ? nil : max(0, min(Self.loudest, volume))
+    /// For a tab that could not be moved because it was open before the extension. It starts again on
+    /// the speaker it was meant for.
+    public func reload(_ tab: BrowserTab.ID) {
+        guard let speaker = wantedSpeakers.removeValue(forKey: tab) else { return }
+        stuckTabs[tab] = nil
+        memory.tabs[tab] = speaker
+        // First, so that the old page is not asked to move once more.
+        backend?.reloadTab(tab)
         commit()
-    }
-
-    /// Back into the browser, at the browser's volume.
-    private func putBack(_ tab: BrowserTab.ID) {
-        memory.tabs[tab] = nil
-        memory.volumes[tab] = nil
     }
 
     private func commit() {
@@ -410,10 +462,10 @@ public final class RoutingBoard {
 
     private func route() {
         backend?.setRoutes(routes)
-        backend?.setTabs(tabSounds)
+        backend?.setTabs(movedTabs)
         backend?.setTune(tune.flatMap { tune in
             guard tune.isPlaying, let speaker = speaker(of: tune) else { return nil }
-            return TabSound(speaker: speaker, gain: VolumeTaper.gain(position: volume(of: tune.id)))
+            return TuneSound(speaker: speaker, gain: VolumeTaper.gain(position: level(of: speaker)))
         })
     }
 
@@ -449,12 +501,13 @@ public final class RoutingBoard {
         let isNew = browsers[browser] == nil
         browsers[browser] = tabs
         stuckTabs = stuckTabs.filter { tab($0.key) != nil }
+        wantedSpeakers = wantedSpeakers.filter { stuckTabs[$0.key] != nil }
         arrivedTabs = arrivedTabs.filter { tab($0) != nil }
         // Tabs that were closed are not coming back. Another session's tabs might belong to a
         // profile that has not reported yet, so those stay.
         let open = Set((tabs ?? []).map(\.id)), sessions = Set(open.map(Self.session))
         let closed = memory.tabs.keys.filter { sessions.contains(Self.session(of: $0)) && !open.contains($0) }
-        closed.forEach(putBack)
+        closed.forEach { memory.tabs[$0] = nil }
         if !closed.isEmpty { save(memory) }
         if isNew || !closed.isEmpty || !memory.tabs.isEmpty { route() }
     }
@@ -474,7 +527,8 @@ public final class RoutingBoard {
         stuckTabs[id] = reason
         arrivedTabs.remove(id)
         guard reason != .asking else { return }
-        putBack(id)
+        wantedSpeakers[id] = reason == .reload ? movedTabs[id] : nil
+        memory.tabs[id] = nil
         commit()
     }
 

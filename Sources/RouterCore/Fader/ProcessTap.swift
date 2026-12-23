@@ -3,8 +3,9 @@ import CoreAudio
 import Foundation
 import os
 
-/// Moves one app's sound: a process tap silences the app's native output, a private aggregate
-/// device wraps the chosen speaker, and an IO proc plays the tapped sound there with gain.
+/// Moves one app's sound, or changes how loud a whole speaker is: a process tap silences the native
+/// output, a private aggregate device wraps the chosen speaker, and an IO proc plays the tapped sound
+/// there with gain.
 ///
 /// Adapted from Fader (MIT, see LICENSE in this folder). Changed here: one output instead of
 /// several, and the tap's own input stream is selected explicitly. A speaker that also has inputs
@@ -23,6 +24,13 @@ final class ProcessTap: @unchecked Sendable {
     struct Output: Equatable {
         let uid: String
         let id: AudioObjectID
+    }
+
+    /// Whose sound it takes.
+    enum Processes: Equatable {
+        case only([AudioObjectID])
+        /// Everything on one speaker except these.
+        case allBut([AudioObjectID], on: Speaker.ID)
     }
 
     private nonisolated(unsafe) var _volume: Float
@@ -44,7 +52,7 @@ final class ProcessTap: @unchecked Sendable {
     var isProcessPlaying = true
     private let ioQueue = DispatchQueue(label: "com.exgota.router.io", qos: .userInteractive)
 
-    let processObjectIDs: [AudioObjectID]
+    let processes: Processes
     let output: Output
     /// The speaker to take the sound from, for a browser with a tab somewhere else. Nil takes it all.
     let source: String?
@@ -63,9 +71,9 @@ final class ProcessTap: @unchecked Sendable {
         set { _volume = max(0, min(RoutingBoard.loudest, newValue)) }
     }
 
-    init(processObjectIDs: [AudioObjectID], source: String?, output: Output, volume: Float) {
+    init(processes: Processes, source: String?, output: Output, volume: Float) {
         self.source = source
-        self.processObjectIDs = processObjectIDs
+        self.processes = processes
         self.output = output
         _volume = volume
         _currentGain = VolumeTaper.gain(position: volume)
@@ -81,15 +89,16 @@ final class ProcessTap: @unchecked Sendable {
     func activate() throws {
         guard !aggregateID.isValid else { return }
 
-        let description = if let source {
-            CATapDescription(processes: processObjectIDs, deviceUID: source, stream: 0)
-        } else {
-            CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
+        let description = switch processes {
+        case let .allBut(ids, speaker): CATapDescription(excludingProcesses: ids, deviceUID: speaker, stream: 0)
+        case let .only(ids):
+            if let source { CATapDescription(processes: ids, deviceUID: source, stream: 0) }
+            else { CATapDescription(stereoMixdownOfProcesses: ids) }
         }
         description.uuid = UUID()
         description.muteBehavior = .mutedWhenTapped
         description.isPrivate = true
-        description.name = "\(Self.aggregateNamePrefix) tap #\(processObjectIDs.first ?? 0)"
+        description.name = "\(Self.aggregateNamePrefix) tap"
 
         var tap = AudioObjectID.unknown
         try checked(AudioHardwareCreateProcessTap(description, &tap), "create process tap")
@@ -100,7 +109,7 @@ final class ProcessTap: @unchecked Sendable {
             throw HALError.operation(kAudioHardwareBadDeviceError, "find a speaker in \(output.uid)")
         }
         let aggregateDescription: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "\(Self.aggregateNamePrefix) aggregate #\(processObjectIDs.first ?? 0)",
+            kAudioAggregateDeviceNameKey: "\(Self.aggregateNamePrefix) aggregate #\(tap)",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: clock,
             kAudioAggregateDeviceClockDeviceKey: clock,
@@ -140,7 +149,7 @@ final class ProcessTap: @unchecked Sendable {
         readOnlyTheTap()
         try checked(AudioDeviceStart(aggregateID, procID), "start aggregate device")
         watchHealth()
-        Self.logger.info("Tap \(tap) plays processes \(self.processObjectIDs) through aggregate \(aggregate)")
+        Self.logger.info("Tap \(tap) plays \(String(describing: self.processes)) through aggregate \(aggregate)")
     }
 
     /// Runs while the IO does.

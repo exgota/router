@@ -27,7 +27,7 @@ final class RoutingBoardTests: XCTestCase {
         XCTAssertEqual(speaker(of: .tab(lofi), on: board), "headphones")
         XCTAssertEqual(board.tabsInside(chromeID).count, 2)
         XCTAssertTrue(backend.routes.isEmpty)
-        XCTAssertEqual(backend.tabs, [lofi: TabSound(speaker: "headphones", gain: 1)])
+        XCTAssertEqual(backend.tabs, [lofi: "headphones"])
     }
 
     func testMovedBrowserLeavesAPulledTabWhereItIs() {
@@ -35,28 +35,64 @@ final class RoutingBoardTests: XCTestCase {
         board.move(.tab(lofi), to: .speaker("headphones"))
         board.move(chrome, to: .speaker("mini"))
         XCTAssertEqual(backend.routes, [.app(chromeID): Route(speaker: "mini", volume: 1, source: "pa")])
-        XCTAssertEqual(backend.tabs, [lofi: TabSound(speaker: "headphones", gain: 1)])
+        XCTAssertEqual(backend.tabs, [lofi: "headphones"])
     }
 
     func testTabLeftOnTheSpeakerItsBrowserWasMovedAwayFrom() {
         let (board, backend) = makeBoard()
         board.move(chrome, to: .speaker("mini"))
-        board.setVolume(0.5, of: chromeID)
         board.move(.tab(lofi), to: .speaker("pa"))
         XCTAssertTrue(backend.routes.isEmpty)
-        XCTAssertEqual(backend.tabs[lofi], TabSound(speaker: "pa", gain: 1))
-        XCTAssertEqual(backend.tabs[shower], TabSound(speaker: "mini", gain: 0.125))
+        XCTAssertEqual(backend.tabs[lofi], "pa")
+        XCTAssertEqual(backend.tabs[shower], "mini")
     }
 
     func testDroppingATabOnItsBrowsersRowPutsItBack() {
         let (board, backend) = makeBoard()
         board.move(.tab(lofi), to: .speaker("headphones"))
-        board.setVolume(0.3, of: lofi)
         board.move(.tab(lofi), to: .speaker("pa"))
         XCTAssertNil(speaker(of: .tab(lofi), on: board))
         XCTAssertEqual(board.tabsInside(chromeID).count, 3)
-        XCTAssertEqual(board.volume(of: lofi), 1)
         XCTAssertTrue(backend.tabs.isEmpty)
+    }
+
+    func testTabOnItsBrowsersSpeakerIsInsideTheBrowser() {
+        let (board, backend) = makeBoard()
+        board.move(.tab(lofi), to: .speaker("mini"))
+        board.move(chrome, to: .speaker("mini"))
+        XCTAssertNil(speaker(of: .tab(lofi), on: board))
+        XCTAssertEqual(board.tabsInside(chromeID).count, 3)
+        XCTAssertEqual(backend.routes, [.app(chromeID): Route(speaker: "mini", volume: 1)])
+        XCTAssertTrue(backend.tabs.isEmpty)
+        // What is inside goes along.
+        board.move(chrome, to: .speaker("headphones"))
+        XCTAssertEqual(board.tabsInside(chromeID).count, 3)
+        XCTAssertTrue(backend.tabs.isEmpty)
+    }
+
+    func testTabComesOutAgainWhenOnlyTheMacsOutputWasOnItsSpeaker() {
+        let (board, backend) = makeBoard()
+        board.move(.tab(lofi), to: .speaker("mini"))
+        board.update(speakers: DemoBackend.speakers, defaultSpeaker: "mini")
+        XCTAssertNil(speaker(of: .tab(lofi), on: board))
+        XCTAssertTrue(backend.tabs.isEmpty)
+        board.update(speakers: DemoBackend.speakers, defaultSpeaker: "pa")
+        XCTAssertEqual(speaker(of: .tab(lofi), on: board), "mini")
+        XCTAssertEqual(backend.tabs, [lofi: "mini"])
+    }
+
+    func testTabThatNeedsAReloadGoesToItsSpeakerAfterwards() {
+        let (board, backend) = makeBoard()
+        board.move(.tab(lofi), to: .speaker("headphones"))
+        board.tabIsStuck(lofi, .reload)
+        XCTAssertEqual(board.stuckTabs, [lofi: .reload])
+        XCTAssertNil(speaker(of: .tab(lofi), on: board))
+        board.reload(lofi)
+        XCTAssertEqual(backend.reloadedTabs, [lofi])
+        XCTAssertEqual(speaker(of: .tab(lofi), on: board), "headphones")
+        XCTAssertTrue(board.stuckTabs.isEmpty)
+        board.reload(shower)
+        XCTAssertEqual(backend.reloadedTabs, [lofi])
     }
 
     func testTabWaitsForItsUnpluggedSpeaker() {
@@ -91,9 +127,11 @@ final class RoutingBoardTests: XCTestCase {
         XCTAssertTrue(board.memory.tabs.isEmpty)
     }
 
-    func testMemoryFromBeforeTabsStillLoads() throws {
-        let old = Data(#"{"speakers":[],"placements":{},"volumes":{"a":0.5}}"#.utf8)
-        XCTAssertEqual(try JSONDecoder().decode(RoutingBoard.Memory.self, from: old).volumes, ["a": 0.5])
+    func testMemoryOfOlderVersionsLoadsWithoutTheVolumesOfApps() throws {
+        let old = Data(#"{"speakers":[],"placements":{"a":{"everythingElse":{}}},"volumes":{"a":0.5}}"#.utf8)
+        let memory = try JSONDecoder().decode(RoutingBoard.Memory.self, from: old)
+        XCTAssertEqual(memory.placements, ["a": .everythingElse])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(memory), as: UTF8.self).contains("0.5"))
     }
 
     func testNothingIsTappedUntilSomethingMoves() {
@@ -158,48 +196,93 @@ final class RoutingBoardTests: XCTestCase {
         XCTAssertEqual(restarted.rows().map(\.id), ["pa", "headphones", "mini", "acer"])
     }
 
-    func testTurningDownNeedsATapAndFullVolumeDoesNot() {
-        let (board, _) = makeBoard()
-        board.setVolume(0.4, of: "com.google.Chrome")
-        XCTAssertEqual(board.routes[.app("com.google.Chrome")], Route(speaker: "pa", volume: 0.4))
-        board.setVolume(1, of: "com.google.Chrome")
+    // MARK: - Volume
+
+    private var later: Date { Date(timeIntervalSinceNow: 5) }
+
+    func testUpTo100IsTheSpeakersOwnVolumeAndNeedsNoTap() {
+        let (board, backend) = makeBoard()
+        XCTAssertEqual(board.volume(of: "pa"), 0.7)
+        board.setVolume(0.4, of: "pa")
+        XCTAssertEqual(backend.hardwareVolumes["pa"], HardwareVolume(level: 0.4))
+        XCTAssertEqual(board.volume(of: "pa"), 0.4)
+        for almost in [Float(0.97), 1.03] {
+            board.setVolume(almost, of: "pa")
+            XCTAssertEqual(board.volume(of: "pa"), 1)
+        }
         XCTAssertTrue(board.routes.isEmpty)
     }
 
-    func testBoostNeedsATapAndTheSliderCatchesAt100() {
-        let (board, _) = makeBoard()
-        XCTAssertEqual(board.volume(of: "us.zoom.xos"), 1)
-        board.setVolume(5, of: "us.zoom.xos")
-        XCTAssertEqual(board.routes, [.app("us.zoom.xos"): Route(speaker: "pa", volume: 2)])
-        for almost in [Float(0.97), 1.03] {
-            board.setVolume(almost, of: "us.zoom.xos")
-            XCTAssertEqual(board.volume(of: "us.zoom.xos"), 1)
-            XCTAssertTrue(board.routes.isEmpty)
-        }
-    }
-
-    func testBoostedTabGetsATapOnItsSpeakerAndItsNeighborStaysAsLoud() {
+    func testAbove100TheSpeakerIsAtFullVolumeAndEverythingOnItIsBoosted() {
         let (board, backend) = makeBoard()
-        board.move(.tab(lofi), to: .speaker("headphones"))
-        board.move(.tab(shower), to: .speaker("headphones"))
-        board.setVolume(2, of: lofi)
-        XCTAssertEqual(backend.routes, [.tabs(of: chromeID, on: "headphones"): Route(speaker: "headphones", volume: 2, source: "headphones")])
-        let boost = VolumeTaper.gain(position: 2)
-        XCTAssertEqual(backend.tabs[lofi]!.gain, 1)
-        XCTAssertEqual(backend.tabs[shower]!.gain * boost, 1, accuracy: 0.001)
-        board.setVolume(1, of: lofi)
+        board.setVolume(5, of: "pa")
+        XCTAssertEqual(backend.hardwareVolumes["pa"], HardwareVolume(level: 1))
+        XCTAssertEqual(board.volume(of: "pa"), 2)
+        XCTAssertEqual(backend.routes, [.speaker("pa"): Route(speaker: "pa", volume: 2, source: "pa")])
+        board.setVolume(0.8, of: "pa")
+        XCTAssertEqual(backend.hardwareVolumes["pa"], HardwareVolume(level: 0.8))
         XCTAssertTrue(backend.routes.isEmpty)
-        XCTAssertEqual(backend.tabs[shower]!.gain, 1)
     }
 
-    func testBoostedBrowserThatMovesTabByTabIsBoostedWhereItsTabsAre() {
+    func testTurningTheSpeakerDownElsewhereEndsTheBoost() {
         let (board, backend) = makeBoard()
+        board.setVolume(1.5, of: "pa")
+        // Bluetooth takes a moment to say what it was told.
+        board.update(hardwareVolumes: ["pa": .init(level: 0.7)])
+        XCTAssertEqual(board.volume(of: "pa"), 1.5)
+        board.update(hardwareVolumes: ["pa": .init(level: 1)], now: later)
+        XCTAssertEqual(board.volume(of: "pa"), 1.5)
+        board.update(hardwareVolumes: ["pa": .init(level: 0.94)], now: later)
+        XCTAssertEqual(board.volume(of: "pa"), 0.94)
+        XCTAssertTrue(backend.routes.isEmpty)
+    }
+
+    func testMutingElsewhereKeepsTheBoostForLater() {
+        let (board, _) = makeBoard()
+        board.setVolume(1.5, of: "pa")
+        board.update(hardwareVolumes: ["pa": .init(level: 1, isMuted: true)], now: later)
+        XCTAssertEqual(board.volume(of: "pa"), 0)
+        board.update(hardwareVolumes: ["pa": .init(level: 1)], now: later)
+        XCTAssertEqual(board.volume(of: "pa"), 1.5)
+    }
+
+    func testSpeakerWithoutAVolumeGetsOneFromThisApp() {
+        let (board, backend) = makeBoard()
+        XCTAssertEqual(board.volume(of: "acer"), 1)
+        XCTAssertTrue(backend.routes.isEmpty)
+        for level in [Float(0), 0.4, 1.6] {
+            board.setVolume(level, of: "acer")
+            XCTAssertEqual(board.volume(of: "acer"), level)
+            XCTAssertEqual(backend.routes, [.speaker("acer"): Route(speaker: "acer", volume: level, source: "acer")])
+        }
+        XCTAssertNil(backend.hardwareVolumes["acer"])
+        board.setVolume(1, of: "acer")
+        XCTAssertTrue(backend.routes.isEmpty)
+    }
+
+    func testAppThatWasMovedIsAsLoudAsItsSpeakerAndCountsOnce() {
+        let (board, backend) = makeBoard()
+        board.setVolume(0.5, of: "acer")
+        board.setVolume(1.5, of: "pa")
+        board.move(zoom, to: .speaker("acer"))
+        XCTAssertEqual(backend.routes, [
+            .app("us.zoom.xos"): Route(speaker: "acer", volume: 0.5),
+            .speaker("acer"): Route(speaker: "acer", volume: 0.5, source: "acer", excluded: ["us.zoom.xos"]),
+            .speaker("pa"): Route(speaker: "pa", volume: 1.5, source: "pa", excluded: ["us.zoom.xos"]),
+        ])
+    }
+
+    func testTabOnABoostedSpeakerIsBoostedWithEverythingElseThere() {
+        let (board, backend) = makeBoard()
+        board.setVolume(1.5, of: "headphones")
         board.move(chrome, to: .speaker("mini"))
-        board.setVolume(1.5, of: chromeID)
-        board.move(.tab(lofi), to: .speaker("pa"))
-        XCTAssertEqual(backend.routes, [.tabs(of: chromeID, on: "mini"): Route(speaker: "mini", volume: 1.5, source: "mini")])
-        XCTAssertEqual(backend.tabs[lofi], TabSound(speaker: "pa", gain: 1))
-        XCTAssertEqual(backend.tabs[shower], TabSound(speaker: "mini", gain: 1))
+        board.move(.tab(lofi), to: .speaker("headphones"))
+        // Chrome's own tap takes what it plays on the Mac's output, and so not this tab.
+        XCTAssertEqual(backend.routes, [
+            .app(chromeID): Route(speaker: "mini", volume: 1, source: "pa"),
+            .speaker("headphones"): Route(speaker: "headphones", volume: 1.5, source: "headphones"),
+        ])
+        XCTAssertEqual(backend.tabs, [lofi: "headphones"])
     }
 
     func testAppWithItsOwnSpeakerIsShownThereAndCanBeMoved() {
@@ -224,11 +307,12 @@ final class RoutingBoardTests: XCTestCase {
         let board = RoutingBoard(save: { saved = $0 })
         let backend = DemoBackend(board: board)
         board.move(zoom, to: .speaker("headphones"))
-        board.setVolume(0.5, of: "us.zoom.xos")
+        board.setVolume(0.5, of: "acer")
         let decoded = try JSONDecoder().decode(RoutingBoard.Memory.self, from: JSONEncoder().encode(saved))
         let restarted = RoutingBoard(memory: decoded)
         let next = DemoBackend(board: restarted)
-        XCTAssertEqual(next.routes[.app("us.zoom.xos")], Route(speaker: "headphones", volume: 0.5))
+        XCTAssertEqual(next.routes[.app("us.zoom.xos")], Route(speaker: "headphones", volume: 1))
+        XCTAssertEqual(next.routes[.speaker("acer")]?.volume, 0.5)
         withExtendedLifetime(backend) {}
     }
 }

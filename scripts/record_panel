@@ -40,7 +40,7 @@ try:
     time.sleep(0.8)
     do("click", "zoom.us")
     time.sleep(0.6)
-    do("click", "zoom.us volume", 0.6)
+    do("click", "Headphones volume", 0.6)
     recording.wait(30)
 finally:
     application.terminate()

@@ -23,20 +23,31 @@ enum BrowserMessages {
         struct Stuck: Decodable {
             let id: String
             let reason: StuckReason
+            /// What Chrome said, for the log.
+            let problem: String
         }
+        /// Of the extension, with every list of tabs.
+        let version: String?
         let tabs: [Tab]?
         let stuck: Stuck?
         let moved: String?
     }
 
-    /// To the extension: every tab that needs something else than Chrome's normal output.
+    /// To the extension.
     struct Orders: Encodable {
-        struct Sound: Encodable {
-            let speaker: String
-            let gain: Float
-        }
-        let sounds: [String: Sound]
+        /// Every tab that needs something else than Chrome's normal output, and its speaker's name.
+        var sounds: [String: String]?
+        var reload: String?
+        /// Of the extension that belongs to this app. An older one starts again to load it.
+        var version: String?
     }
+
+    /// Chrome keeps running the extension it has when an update of this app brings a new one. The two
+    /// may no longer understand each other.
+    static let extensionVersion: String? = Bundle.main
+        .url(forResource: "manifest", withExtension: "json", subdirectory: "Chrome Extension")
+        .flatMap { try? JSONSerialization.jsonObject(with: Data(contentsOf: $0)) as? [String: Any] }
+        .flatMap { $0["version"] as? String }
 
     /// From the relay to the extension: whether the app is there.
     struct Status: Encodable {

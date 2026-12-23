@@ -3,11 +3,10 @@ import SwiftUI
 
 /// The panel: one row per speaker, with the apps that play there.
 struct BoardView: View {
-    /// What the volume drawer controls.
-    enum VolumeTarget: Hashable {
-        case app(BoardApp.ID)
-        case tab(BrowserTab.ID)
+    /// What a drawer shows: how loud a speaker is, or a browser's tabs.
+    enum Opened: Hashable {
         case speaker(Speaker.ID)
+        case browser(BoardApp.ID)
     }
 
     struct Drag: Equatable {
@@ -25,14 +24,14 @@ struct BoardView: View {
     /// Glides from this app to another speaker until someone drags something.
     var hint: BoardApp.ID?
     /// Opened without a click, to show a browser's tabs.
-    var opened: VolumeTarget?
+    var opened: Opened?
     var act: (Notice.Action) -> Void = { _ in }
     var setUpBrowser: (BoardApp.ID) -> Void = { _ in }
     var heightChanged: (CGFloat) -> Void = { _ in }
     var close: () -> Void = {}
 
     @State private var chipWidth: CGFloat = 101
-    @State var volume: VolumeTarget?
+    @State var open: Opened?
     @State var drag: Drag?
     /// The icon that was just dropped stays on top until it has landed.
     @State private var landing: BoardItem?
@@ -40,7 +39,6 @@ struct BoardView: View {
     @State private var hovered: BoardItem?
     @State private var ignoresGesture = false
     @State var selection: BoardItem?
-    @State private var speakerVolume: Float = 0
     @FocusState private var hasFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
@@ -53,8 +51,9 @@ struct BoardView: View {
             VStack(spacing: 0) {
                 ForEach(rows) { row in
                     SpeakerRow(row: row, iconLines: layout.rows.first { $0.id == row.id }?.iconLines ?? 1,
-                               isTarget: isTarget(row), isFirst: row.id == rows.first?.id) {
-                        volumeDrawer(in: row)
+                               isTarget: isTarget(row), isFirst: row.id == rows.first?.id,
+                               click: { toggle(.speaker(row.id)) }) {
+                        drawer(in: row)
                     }
                 }
                 if let notice { NoticeStrip(notice: notice, act: act).animation(motion, value: notice.title) }
@@ -87,7 +86,7 @@ struct BoardView: View {
         .focusEffectDisabled()
         .focused($hasFocus)
         .onAppear { hasFocus = true }
-        .onChange(of: opened, initial: true) { if let opened { volume = opened } }
+        .onChange(of: opened, initial: true) { if let opened { open = opened } }
         .onKeyPress(phases: .down, action: press)
         .environment(\.colorScheme, .dark)
         .background(alignment: .topLeading) { chipMeasure }
@@ -164,7 +163,7 @@ struct BoardView: View {
         .accessibilityLabel(name(of: item))
         .accessibilityValue(describe(item))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { toggleVolume(for: item) }
+        .accessibilityAction { click(item) }
         .accessibilityActions {
             ForEach(board.rows().filter(\.isConnected)) { row in
                 Button("Play on \(row.speaker.name)") { board.move(item, to: .speaker(row.id)) }
@@ -190,13 +189,10 @@ struct BoardView: View {
 
     private func describe(_ item: BoardItem) -> String {
         guard let row = board.rows().first(where: { contains(item, in: $0) }) else { return "" }
-        switch item {
-        case .everythingElse: return "on \(row.speaker.name)"
-        case let .tab(id) where !row.items.contains(item):
+        if case let .tab(id) = item, !row.items.contains(item) {
             return "with \(name(of: .app(board.tab(id)?.browser ?? ""))) on \(row.speaker.name)"
-        case let .app(id), let .tab(id):
-            return "on \(row.speaker.name), volume \(Int((board.volume(of: id) * 100).rounded())) percent"
         }
+        return "on \(row.speaker.name)"
     }
 
     /// A tab that was not pulled out counts as being where its browser is.
@@ -286,81 +282,65 @@ struct BoardView: View {
     }
 
     private func tap(_ point: CGPoint, _ layout: BoardLayout) {
-        if let item = layout.item(at: point) { return toggleVolume(for: item) }
-        guard let head = layout.rows.first(where: { $0.head.contains(point) }),
-              let row = board.rows().first(where: { $0.id == head.id }), row.isConnected, row.speaker.hasVolume
-        else { return }
-        toggleVolume(.speaker(row.id))
+        if let item = layout.item(at: point) { return click(item) }
+        if let row = layout.rows.first(where: { $0.head.contains(point) }) { toggle(.speaker(row.id)) }
     }
 
-    // MARK: - Volume
+    // MARK: - The drawer
 
-    private func toggleVolume(for item: BoardItem) {
+    /// A browser opens its tabs. Everything else opens the volume of the speaker it plays on: how loud
+    /// an app is compared to others is the app's own business.
+    private func click(_ item: BoardItem) {
         board.pickUp(item)
-        switch item {
-        case let .app(id): toggleVolume(.app(id))
-        case let .tab(id):
-            // Inside its browser a tab has the browser's volume, and that slider is already open.
-            guard let tab = board.tab(id), board.separateSpeaker(of: tab) != nil else { return }
-            toggleVolume(.tab(id))
-        case .everythingElse:
-            guard let row = board.rows().first(where: \.hasEverythingElse), row.speaker.hasVolume else { return }
-            toggleVolume(.speaker(row.id))
-        }
+        if case let .app(id) = item, board.browsers[id] != nil || BrowserSetup.supports(id) { return toggle(.browser(id)) }
+        guard let row = board.rows().first(where: { $0.items.contains(item) }) else { return }
+        toggle(.speaker(row.id))
     }
 
-    private func toggleVolume(_ target: VolumeTarget) {
-        if case let .speaker(id) = target { speakerVolume = board.backend?.volume(ofSpeaker: id) ?? 0 }
-        volume = volume == target ? nil : target
+    private func toggle(_ target: Opened) {
+        open = open == target ? nil : target
     }
 
-    /// The open drawer. It holds still during a drag, so nothing shifts under the pointer.
+    /// It holds still during a drag, so nothing shifts under the pointer.
     private var drawer: BoardLayout.Drawer? {
         let rows = board.rows()
-        switch volume {
-        case let .app(id):
-            return rows.first { $0.items.contains(.app(id)) }.map {
-                .init(row: $0.id, tabs: board.tabsInside(id).map(\.id),
-                      offersSetup: board.browsers[id] == nil && BrowserSetup.supports(id))
-            }
-        case let .tab(id): return rows.first { $0.items.contains(.tab(id)) }.map { .init(row: $0.id) }
+        switch open {
         case let .speaker(id): return rows.first { $0.id == id && $0.isConnected }.map { .init(row: $0.id) }
+        case let .browser(id):
+            return rows.first { $0.items.contains(.app(id)) }.map { .init(row: $0.id, tabs: board.tabsInside(id).map(\.id)) }
         case nil: return nil
         }
     }
 
     @ViewBuilder
-    private func volumeDrawer(in row: BoardRow) -> some View {
+    private func drawer(in row: BoardRow) -> some View {
         if let drawer, drawer.row == row.id {
-            switch volume {
-            case let .app(id):
-                VStack(spacing: 0) {
-                    volumeSlider(name: name(of: .app(id)), of: id)
-                    ForEach(drawer.tabs, id: \.self) { tab in
-                        TabLine(title: name(of: .tab(tab)), isStuck: board.stuckTabs[tab] == .page,
-                                isHeld: drag?.item == .tab(tab), isHovered: hovered == .tab(tab) && drag == nil)
-                    }
-                    if drawer.offersSetup { BrowserSetupLine(name: name(of: .app(id))) { setUpBrowser(id) } }
-                }
-            case let .tab(id):
-                volumeSlider(name: name(of: .tab(id)), of: id)
+            switch open {
             case let .speaker(id):
-                VolumeSlider(name: "Speaker volume", level: speakerVolume) {
-                    speakerVolume = $0
-                    board.backend?.setVolume($0, ofSpeaker: id)
+                VolumeSlider(speaker: row.speaker.name, level: board.volume(of: id)) { board.setVolume($0, of: id) }
+            case let .browser(id):
+                VStack(spacing: 0) {
+                    ForEach(drawer.tabs, id: \.self) { tab in
+                        TabLine(title: name(of: .tab(tab)), stuck: board.stuckTabs[tab],
+                                isHeld: drag?.item == .tab(tab), isHovered: hovered == .tab(tab) && drag == nil) { board.reload(tab) }
+                    }
+                    if board.browsers[id] == nil {
+                        BrowserLine(text: "Send each tab to its own speaker.") {
+                            Button("Set up") { setUpBrowser(id) }.buttonStyle(ChipButtonStyle())
+                                .accessibilityLabel("Set up tabs for \(name(of: .app(id)))")
+                        }
+                    } else if drawer.tabs.isEmpty {
+                        BrowserLine(text: "Tabs show up here when they play something.") {}
+                    }
                 }
             case nil: EmptyView()
             }
         }
     }
 
-    private func volumeSlider(name: String, of id: String) -> some View {
-        VolumeSlider(name: name, level: board.volume(of: id), loudest: RoutingBoard.loudest) { board.setVolume($0, of: id) }
-    }
-
     // MARK: - Keyboard
 
-    /// Left and right choose an icon, up and down move it to another speaker, return opens its volume.
+    /// Left and right choose an icon, up and down move it to another speaker, return opens what is under it.
     private func press(_ key: KeyPress) -> KeyPress.Result {
         let rows = board.rows()
         let order = rows.flatMap { row in
@@ -371,8 +351,8 @@ struct BoardView: View {
             if let drag {
                 ignoresGesture = true
                 drop(drag, commits: false)
-            } else if volume != nil {
-                volume = nil
+            } else if open != nil {
+                open = nil
             } else {
                 close()
             }
@@ -388,7 +368,7 @@ struct BoardView: View {
             let next = index + (key.key == .upArrow ? -1 : 1)
             if connected.indices.contains(next) { board.move(selection, to: .speaker(connected[next].id)) }
         case .return, .space:
-            if let selection { toggleVolume(for: selection) }
+            if let selection { click(selection) }
         default: return .ignored
         }
         return .handled

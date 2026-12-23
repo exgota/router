@@ -7,7 +7,7 @@ final class SampleTune {
     private var player: AVAudioPlayer?
     private var speaker: Speaker.ID?
 
-    func play(_ sound: TabSound?) {
+    func play(_ sound: TuneSound?) {
         guard let sound else {
             player?.stop()
             player = nil

@@ -26,9 +26,13 @@ A placed app gets a Core Audio process tap, which silences its normal output, an
 device that plays the tapped sound on the chosen speaker. Apps nobody placed get neither. Quitting
 removes the taps.
 
-A volume other than 100 needs a tap too. A boost adds up to 10 dB, and a limiter that looks 2 ms ahead
-turns loud peaks down before they would crackle, so music that is already at full scale gets denser
-rather than much louder.
+Volumes belong to speakers. Up to 100, the slider sets the speaker's own volume in macOS, and nothing
+is tapped. Above that the speaker stays at full volume, and one tap takes everything that plays on it,
+except for placed apps, whose own taps boost them. Turning the speaker down in macOS ends the boost. A
+speaker without a volume in macOS gets all of it from the taps.
+
+A boost adds up to 10 dB, and a limiter that looks 2 ms ahead turns loud peaks down before they would
+crackle, so music that is already at full scale gets denser rather than much louder.
 
 For tabs, Chrome starts the app's executable a second time as a relay, which passes messages between
 the extension and the running app over a socket only you can open.
@@ -38,8 +42,23 @@ the extension and the running app over a socket only you can open.
   every few seconds, and the tab moves after either answer.
 - When a tab stays behind on the very speaker Chrome is moved away from, a tap would take that tab
   along. In that case the extension moves Chrome's other tabs one by one instead.
-- A page cannot make itself louder than it is. To boost a tab, a tap boosts everything Chrome plays on
-  that tab's speaker, and other tabs there are turned down in their page by the same amount.
+- Chrome checks whether a page may use a speaker each time a player opens it, also for the next track
+  and after a pause of about 15 seconds. Without the permission at that moment the player stays silent
+  for good. So `page.js` lets every player open on the Mac's own speaker, muted, and the extension moves
+  it from there.
+- A player takes a few milliseconds to change speakers. Until then Chrome ignores a request to go back
+  to where the player still is, so `page.js` repeats a request that came in that time.
+- An audio context (Web Audio) loses its speaker as soon as the permission is gone. `page.js` sends its
+  sound through a hidden player instead, which keeps it. SoundCloud needs this. Chrome says that such a
+  player has moved up to 20 ms before it opens the speaker, so the extension keeps the permission for
+  300 ms, and checks after three seconds that the tab can be heard.
+- The hidden player would keep the speaker open, and the Mac awake, while the page is paused. So it
+  lets go after 20 seconds, as Chrome does by itself.
+- What a page set up before the extension came can be out of reach. Then the panel offers to reload the
+  tab. It does the same when a tab claims to have moved but Core Audio shows Chrome on another speaker.
+- An app update replaces the extension's files, but Chrome keeps running the old ones. The two compare
+  versions, and an old extension restarts itself once. So raise the version in `manifest.json` whenever
+  the extension changes.
 
 ## Checks with real sound
 

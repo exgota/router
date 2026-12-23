@@ -3,7 +3,7 @@ import CoreAudio
 import os
 
 /// Connects the board to the Mac: reports speakers and apps to it, and keeps one tap alive for
-/// everything whose sound has to go somewhere else.
+/// everything whose sound has to go somewhere else or be louder or quieter.
 @MainActor
 public final class CoreAudioRouter: RoutingBackend {
     private static let logger = Logger(subsystem: "com.exgota.router", category: "Router")
@@ -12,12 +12,18 @@ public final class CoreAudioRouter: RoutingBackend {
     private let monitor = AppMonitor()
     private var devices: [Speaker.ID: SpeakerMonitor.Device] = [:]
     private var processes: [BoardApp.ID: [AudioObjectID]] = [:]
-    private var playing: Set<BoardApp.ID> = []
+    /// This app, as Core Audio knows it.
+    private var ownProcess: AudioObjectID?
+    /// Where every app that plays is heard without this one.
+    private var playing: [BoardApp.ID: Set<Speaker.ID>] = [:]
+    /// Tabs that play, but not on their speaker, and since when.
+    private var astray: [BrowserTab.ID: Date] = [:]
     private var routes: [Route.Key: Route] = [:]
     private var taps: [Route.Key: ProcessTap] = [:]
     private var browserLink: BrowserLink?
     private let tune = SampleTune()
     private var listeners: [HALListener] = []
+    private var volumeListeners: [Speaker.ID: [HALListener]] = [:]
     private var wakeObserver: (any NSObjectProtocol)?
     private var pollTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
@@ -44,7 +50,10 @@ public final class CoreAudioRouter: RoutingBackend {
         try? AudioObjectID.system.write(kAudioHardwarePropertySleepingIsAllowed, value: UInt32(1))
         installListeners()
         browserLink = BrowserLink(onTabs: { [board] browser, tabs in board.update(tabs: tabs, of: browser) },
-                                  onStuck: { [board] in board.tabIsStuck($0, $1) },
+                                  onStuck: { [board] tab, reason, problem in
+                                      Self.logger.notice("Tab \(tab, privacy: .public) is stuck: \(problem, privacy: .public)")
+                                      board.tabIsStuck(tab, reason)
+                                  },
                                   onMoved: { [board] in board.tabMoved($0) })
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -75,6 +84,8 @@ public final class CoreAudioRouter: RoutingBackend {
     private func audioServiceRestarted() {
         for tap in taps.values { tap.invalidate() }
         taps.removeAll()
+        volumeListeners = [:]
+        ownProcess = nil
         installListeners()
         refresh()
     }
@@ -112,19 +123,56 @@ public final class CoreAudioRouter: RoutingBackend {
 
     private func refresh() {
         let found = SpeakerMonitor.devices()
+        let outputs = devices.mapValues(\.output)
         devices = Dictionary(found.map { ($0.speaker.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if devices.mapValues(\.output) != outputs || volumeListeners.isEmpty { listenToVolumes() }
+        board.update(hardwareVolumes: devices.compactMapValues { device in
+            device.speaker.hasVolume ? SpeakerMonitor.volume(of: device.output.id) : nil
+        })
         let defaultSpeaker = SpeakerMonitor.defaultSpeaker()
         if defaultSpeaker != board.defaultSpeaker { monitor.defaultSpeakerChanged() }
         board.update(speakers: found.map(\.speaker), defaultSpeaker: defaultSpeaker)
 
-        let kept = Set(board.memory.placements.keys).union(board.memory.volumes.keys)
-            .union(board.browsers.filter { !$0.value.isEmpty }.keys)
+        let kept = Set(board.memory.placements.keys).union(board.browsers.filter { !$0.value.isEmpty }.keys)
         if let entries = monitor.entries(placed: kept, browsers: Set(board.browsers.keys), defaultSpeaker: defaultSpeaker) {
             processes = Dictionary(uniqueKeysWithValues: entries.map { ($0.app.id, $0.processObjectIDs) })
-            playing = Set(entries.filter(\.app.isPlaying).map(\.app.id))
+            playing = Dictionary(uniqueKeysWithValues: entries.filter(\.app.isPlaying).map { ($0.app.id, $0.speakers) })
             board.update(apps: entries.map(\.app))
         }
+        checkTabs()
         synchronizeTaps()
+    }
+
+    /// The volume keys and Control Center show up on an open slider right away, and end a boost.
+    private func listenToVolumes() {
+        volumeListeners = devices.filter(\.value.speaker.hasVolume).mapValues { device in
+            [SpeakerMonitor.virtualMainVolume, kAudioDevicePropertyMute].map { selector in
+                device.output.id.listen(selector, scope: kAudioDevicePropertyScopeOutput) { [weak self] in
+                    Task { @MainActor in self?.scheduleRefresh() }
+                }
+            }
+        }
+    }
+
+    /// The extension says what it did, and Core Audio what came of it. A tab that is heard while its
+    /// browser plays nothing on the tab's speaker did not arrive, whatever the page says.
+    private func checkTabs() {
+        let moved = board.movedTabs
+        astray = astray.filter { moved[$0.key] != nil }
+        for (id, speaker) in moved {
+            guard let tab = board.tab(id), tab.isPlaying, board.stuckTabs[id] == nil, let speakers = playing[tab.browser],
+                  !speakers.contains(speaker)
+            else {
+                astray[id] = nil
+                continue
+            }
+            // Chrome calls a tab audible for two more seconds after its last sound.
+            guard let since = astray[id] else { astray[id] = Date(); continue }
+            guard Date().timeIntervalSince(since) > 4 else { continue }
+            astray[id] = nil
+            Self.logger.notice("Tab \(id, privacy: .public) plays on \(speakers, privacy: .public) and not on \(speaker, privacy: .public)")
+            board.tabIsStuck(id, .reload)
+        }
     }
 
     // MARK: - RoutingBackend
@@ -145,21 +193,17 @@ public final class CoreAudioRouter: RoutingBackend {
         synchronizeTaps()
     }
 
-    public func setTabs(_ sounds: [BrowserTab.ID: TabSound]) {
-        browserLink?.send(sounds.compactMapValues { sound in
-            devices[sound.speaker].map { .init(speaker: $0.fullName, gain: sound.gain) }
-        })
+    public func setTabs(_ tabs: [BrowserTab.ID: Speaker.ID]) {
+        browserLink?.send(tabs.compactMapValues { devices[$0]?.fullName })
     }
 
-    public func setTune(_ sound: TabSound?) { tune.play(sound) }
+    public func reloadTab(_ id: BrowserTab.ID) { browserLink?.reload(id) }
 
-    public func volume(ofSpeaker id: Speaker.ID) -> Float? {
-        devices[id].flatMap { SpeakerMonitor.volume(of: $0.output.id) }
-    }
+    public func setTune(_ sound: TuneSound?) { tune.play(sound) }
 
-    public func setVolume(_ volume: Float, ofSpeaker id: Speaker.ID) {
+    public func setHardwareVolume(_ volume: Float, of id: Speaker.ID) {
         guard let device = devices[id] else { return }
-        SpeakerMonitor.setVolume(max(0, min(1, volume)), of: device.output.id)
+        SpeakerMonitor.setVolume(volume, of: device.output.id)
     }
 
     public func requestPermission() {
@@ -172,7 +216,7 @@ public final class CoreAudioRouter: RoutingBackend {
     // MARK: - Taps
 
     private func synchronizeTaps() {
-        for (key, tap) in taps where routes[key] == nil || processes[key.app] == nil {
+        for (key, tap) in taps where routes[key].flatMap({ tapped(by: key, $0) }) == nil {
             taps[key] = nil
             tap.invalidate()
         }
@@ -186,23 +230,43 @@ public final class CoreAudioRouter: RoutingBackend {
         }
 
         for (key, route) in routes {
-            guard let processIDs = processes[key.app], let device = devices[route.speaker] else { continue }
-            if let tap = taps[key], tap.processObjectIDs == processIDs, tap.output == device.output,
+            guard let processes = tapped(by: key, route), let device = devices[route.speaker] else { continue }
+            if let tap = taps[key], tap.processes == processes, tap.output == device.output,
                tap.source == route.source,
                !tap.isHeld, !tap.isSilent, tap.isAlive {
                 tap.volume = route.volume
-                tap.updatePlaybackState(isPlaying: playing.contains(key.app))
+                tap.updatePlaybackState(isPlaying: isPlaying(key, route))
             } else {
-                install(key, processIDs: processIDs, route: route, output: device.output)
+                install(key, processes: processes, route: route, output: device.output)
             }
+        }
+    }
+
+    /// Nil when there is nothing to tap.
+    private func tapped(by key: Route.Key, _ route: Route) -> ProcessTap.Processes? {
+        switch key {
+        case let .app(id): return processes[id].map { .only($0) }
+        case let .speaker(id):
+            // What this app plays itself comes from other taps. Taking that too would feed the speaker
+            // its own sound.
+            ownProcess = ownProcess ?? AudioObjectID.readOwnProcess()
+            guard let own = ownProcess else { return nil }
+            return .allBut(([own] + route.excluded.flatMap { processes[$0] ?? [] }).sorted(), on: id)
+        }
+    }
+
+    private func isPlaying(_ key: Route.Key, _ route: Route) -> Bool {
+        switch key {
+        case let .app(id): playing[id] != nil
+        case let .speaker(id): playing.contains { !route.excluded.contains($0.key) && $0.value.contains(id) }
         }
     }
 
     /// The new tap starts before the old one goes, so the app is never heard from its native output
     /// in between.
-    private func install(_ key: Route.Key, processIDs: [AudioObjectID], route: Route, output: ProcessTap.Output) {
+    private func install(_ key: Route.Key, processes: ProcessTap.Processes, route: Route, output: ProcessTap.Output) {
         let old = taps[key]
-        let tap = ProcessTap(processObjectIDs: processIDs, source: route.source, output: output, volume: route.volume)
+        let tap = ProcessTap(processes: processes, source: route.source, output: output, volume: route.volume)
         if let old {
             tap.rampInFromSilence()
             if old.isSilent { tap.health = old.health }
@@ -210,7 +274,7 @@ public final class CoreAudioRouter: RoutingBackend {
         do {
             try tap.activate()
         } catch {
-            Self.logger.error("Tap for \(key.app, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Tap for \(String(describing: key), privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             // Without the new tap the app is heard from its old speaker, or natively. Both beat silence.
             tap.invalidate()
             if let old, !old.isAlive {
@@ -221,7 +285,7 @@ public final class CoreAudioRouter: RoutingBackend {
         }
         tap.onOutputResumed = { [weak self] in self?.scheduleRefresh() }
         tap.onBroken = { [weak self] in self?.scheduleRefresh() }
-        tap.updatePlaybackState(isPlaying: playing.contains(key.app))
+        tap.updatePlaybackState(isPlaying: isPlaying(key, route))
         taps[key] = tap
         failures = 0
         guard let old else { return }

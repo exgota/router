@@ -4,10 +4,12 @@ import Foundation
 @MainActor
 public final class DemoBackend: RoutingBackend {
     private let board: RoutingBoard
-    private var volumes: [Speaker.ID: Float] = ["pa": 0.7, "headphones": 0.45, "mini": 0.3]
+    private static let volumes: [Speaker.ID: HardwareVolume] = ["pa": .init(level: 0.7), "headphones": .init(level: 0.45), "mini": .init(level: 0.3)]
+    public private(set) var hardwareVolumes = volumes
     public private(set) var routes: [Route.Key: Route] = [:]
-    public private(set) var tabs: [BrowserTab.ID: TabSound] = [:]
-    public private(set) var tune: TabSound?
+    public private(set) var tabs: [BrowserTab.ID: Speaker.ID] = [:]
+    public private(set) var reloadedTabs: [BrowserTab.ID] = []
+    public private(set) var tune: TuneSound?
 
     public static let speakers = [
         Speaker(id: "pa", name: "Total PA Max", symbol: "hifispeaker", hasVolume: true),
@@ -42,6 +44,7 @@ public final class DemoBackend: RoutingBackend {
     public init(board: RoutingBoard) {
         self.board = board
         board.backend = self
+        board.update(hardwareVolumes: hardwareVolumes)
         board.update(speakers: Self.speakers, defaultSpeaker: "pa")
         board.update(apps: Self.apps)
         board.update(tabs: Self.tabs, of: "com.google.Chrome")
@@ -54,9 +57,9 @@ public final class DemoBackend: RoutingBackend {
 
     public func setDefaultSpeaker(_ id: Speaker.ID) {}
     public func setRoutes(_ routes: [Route.Key: Route]) { self.routes = routes }
-    public func setTabs(_ sounds: [BrowserTab.ID: TabSound]) { tabs = sounds }
-    public func setTune(_ tune: TabSound?) { self.tune = tune }
-    public func volume(ofSpeaker id: Speaker.ID) -> Float? { volumes[id] }
-    public func setVolume(_ volume: Float, ofSpeaker id: Speaker.ID) { volumes[id] = volume }
+    public func setTabs(_ tabs: [BrowserTab.ID: Speaker.ID]) { self.tabs = tabs }
+    public func reloadTab(_ id: BrowserTab.ID) { reloadedTabs.append(id) }
+    public func setTune(_ tune: TuneSound?) { self.tune = tune }
+    public func setHardwareVolume(_ volume: Float, of id: Speaker.ID) { hardwareVolumes[id] = HardwareVolume(level: volume) }
     public func requestPermission() { board.update(permission: .granted) }
 }

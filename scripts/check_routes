@@ -3,7 +3,7 @@
 
 Two test tones stand in for two apps. The mouse drags their icons on the real panel, and a loopback
 device records what each speaker received. Everything is silent: the tones refuse to play unless
-every speaker is muted or virtual, and nothing here unmutes one. Takes about a minute.
+every speaker is muted or virtual, and nothing here unmutes one. Takes about a minute and a half.
 
 Needs Accessibility, Microphone (to read the loopback) and System Audio Recording for whatever runs
 it. Run it from the folder that scripts/copy_to_macbook fills.
@@ -29,20 +29,28 @@ with QuietMac():
     expect("drag low onto BlackHole: only low arrives there", heard(), -12, None)
     expect_true("its icon is on that row", row_of(application, "tone_low") == NAMES[LOOPBACK])
 
+    # The left half of a slider is the speaker's own volume in macOS, the right half a boost.
+    def slide(speaker, position, wait=0.7):
+        run("click", application.pid, NAMES[speaker] + " volume", position)
+        time.sleep(wait)
+
     run("click", application.pid, "tone_low")
     time.sleep(0.4)
-    run("click", application.pid, "tone_low volume", 0.25)
-    time.sleep(0.5)
+    expect_true("click low: its speaker's volume opens", shown_volume(application, LOOPBACK) == 100)
+    slide(LOOPBACK, 0.25)
     level = heard()
-    expect_true("its volume slider turns it down", -34 < level[0] < -26, "low %.1f" % level[0])
-    run("click", application.pid, "tone_low volume", 0.99)
-    time.sleep(0.5)
-    expect("and at the far right boosts it by 10 dB", heard(), -2, None)
-    run("click", application.pid, "tone_low volume", 0.5)
-    time.sleep(0.5)
+    expect_true("the left half is the speaker's own volume", abs(own_volume(LOOPBACK) - 0.5) < 0.03 and -60 < level[0] < -16,
+                "volume %.2f, low %.1f" % (own_volume(LOOPBACK), level[0]))
+    slide(LOOPBACK, 0.99)
+    expect("at the far right it is boosted by 10 dB", heard(), -2, None)
+    expect_true("on top of the speaker's full volume", own_volume(LOOPBACK) == 1)
+    own_volume(LOOPBACK, 0.6)
+    time.sleep(1)
+    level = heard()
+    expect_true("turn it down with the volume keys: the boost ends", shown_volume(application, LOOPBACK) == 60 and -60 < level[0] < -13,
+                "shows %d, low %.1f" % (shown_volume(application, LOOPBACK), level[0]))
+    slide(LOOPBACK, 0.5)
     expect("the middle is the sound as it is", heard(), -12, None)
-    run("click", application.pid, "tone_low")
-    time.sleep(0.4)
 
     run("drag", application.pid, "Everything else", NAMES[LOOPBACK])
     time.sleep(1)
@@ -53,6 +61,14 @@ with QuietMac():
         if level[1] < -60:
             level = heard()
     expect("both arrive on BlackHole now", level, -12, -12)
+    slide(LOOPBACK, 0.99)
+    level = heard()
+    expect_true("boost BlackHole: both louder, held below 0", -6.5 < level[0] < 0 and -6.5 < level[1] < 0, "low %.1f  high %.1f" % level)
+    slide(LOOPBACK, 0.5)
+    expect("back at 100", heard(), -12, -12)
+    run("click", application.pid, "Everything else")
+    time.sleep(0.4)
+    expect_true("click Everything else: the open slider closes", "volume" not in run("panel", application.pid))
 
     run("drag", application.pid, "tone_low", NAMES[BUILT_IN])
     time.sleep(0.7)
@@ -73,13 +89,34 @@ with QuietMac():
     time.sleep(1.5)
     expect("restart the low app: it goes to its speaker by itself", heard(), None, -12)
 
-    test_speaker = start(CHECK, "test_speaker", TEST_SPEAKER, NAMES[TEST_SPEAKER], 9)
+    test_speaker = start(CHECK, "test_speaker", TEST_SPEAKER, NAMES[TEST_SPEAKER], 26)
     time.sleep(1.5)
     run("drag", application.pid, "tone_low", NAMES[TEST_SPEAKER])
     time.sleep(0.7)
     expect_true("a new speaker appears and takes low", row_of(application, "tone_low") == NAMES[TEST_SPEAKER])
     expect("low plays through the test speaker", heard(), -12, -12)
-    test_speaker.wait(15)
+
+    # It has no volume of its own, so Router does all of it.
+    run("click", application.pid, NAMES[TEST_SPEAKER])
+    time.sleep(0.4)
+    slide(TEST_SPEAKER, 0.25)
+    level = heard()
+    expect_true("a speaker without a volume gets one", -34 < level[0] < -26 and abs(level[1] + 12) < 2, "low %.1f  high %.1f" % level)
+    slide(TEST_SPEAKER, 0.99)
+    expect("and a boost", heard(), -2, -12)
+    stop(high)
+    high = start(os.path.join(FOLDER, "tone_high"), "tone", HIGH, 9, TEST_SPEAKER)
+    time.sleep(2.5)
+    level = heard()
+    expect_true("both for an app that plays there without Router", -6.5 < level[0] < 0 and -6.5 < level[1] < 0, "low %.1f  high %.1f" % level)
+    slide(TEST_SPEAKER, 0.25)
+    level = heard()
+    expect_true("everything there gets quieter, and only once", -34 < level[0] < -26 and -34 < level[1] < -26, "low %.1f  high %.1f" % level)
+    slide(TEST_SPEAKER, 0.5)
+    expect("at 100 it is the sound as it is", heard(), -12, -12)
+    stop(high)
+    high = tone("tone_high", HIGH)
+    test_speaker.wait(30)
     time.sleep(1.2)
     expect_true("unplug it: low moves to Everything else", row_of(application, "tone_low") == NAMES[LOOPBACK])
     expect("and stays audible there", heard(), -12, -12)

@@ -31,7 +31,7 @@ def start(path, *arguments):
 
 
 def tone(name, hertz):
-    return start(os.path.join(FOLDER, name), "tone", hertz, 100)
+    return start(os.path.join(FOLDER, name), "tone", hertz, 150)
 
 
 def heard():
@@ -58,6 +58,17 @@ def expect(what, actual, low, high):
 def expect_true(what, passed, detail=""):
     results.append(bool(passed))
     print("%s  %-58s %s" % ("PASS" if passed else "FAIL", what, detail), flush=True)
+
+
+def shown_volume(application, speaker):
+    """What an open slider says, from 0 to 200."""
+    rows = [line.split("\t") for line in run("panel", application.pid).splitlines()]
+    return next(int(row[2].split(" ")[0]) for row in rows if row[1] == NAMES[speaker] + " volume")
+
+
+def own_volume(speaker, level=None):
+    """The speaker's volume in macOS, from 0 to 1. Setting it is what the volume keys do."""
+    return float(run("volume", speaker, *([] if level is None else [level])))
 
 
 def speakers():
@@ -115,6 +126,8 @@ class QuietMac:
         if any("AUDIBLE" in marks for _, _, marks in speakers()):
             sys.exit("a speaker is not muted, so nothing is tested")
         self.default = default_speaker()
+        self.volume = own_volume(LOOPBACK)
+        own_volume(LOOPBACK, 1)
         self.settings = subprocess.run(["defaults", "export", SETTINGS, "-"], capture_output=True).stdout
         subprocess.run(["defaults", "delete", SETTINGS], capture_output=True)
 
@@ -123,6 +136,7 @@ class QuietMac:
             if child.poll() is None:
                 child.send_signal(signal.SIGTERM)
         time.sleep(0.5)
+        own_volume(LOOPBACK, self.volume)
         if default_speaker() != self.default:
             run("default", self.default)
         subprocess.run(["defaults", "delete", SETTINGS], capture_output=True)

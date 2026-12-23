@@ -1,11 +1,11 @@
 import Foundation
 
-/// Slider-position → amplitude-gain mapping for the per-app process tap. 1 is the sound as it is.
+/// Slider-position → amplitude-gain mapping for a process tap. 1 is the sound as it is.
 ///
 /// A linear position→amplitude map crams every audible step into the bottom
 /// of the travel — 0.5 is only −6 dB, still loud, then the last sliver does
 /// everything (the "loud, then nothing" complaint). The system volume slider
-/// tapers, so the per-app tap must too or the two controls feel nothing alike.
+/// tapers, so a tap must too or two speakers' sliders feel nothing alike.
 /// Cube law is the standard audio-fader taper: equal slider travel ≈ equal
 /// perceived-loudness change. Kept pure and free of HAL imports so it unit-tests
 /// in the hostless bundle.

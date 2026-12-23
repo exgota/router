@@ -34,7 +34,7 @@ extension Notice {
         switch permission {
         case .granted: nil
         case .undetermined:
-            Notice(title: "Allow System Audio Recording.", detail: "macOS needs your OK before an app's sound can move.",
+            Notice(title: "Allow System Audio Recording.", detail: "Without it, Router can't move or boost any sound.",
                    choices: [.init(title: "Ask me", isMain: true, action: .askPermission)])
         case .denied: guide(.denied)
         }
@@ -51,9 +51,9 @@ extension Notice {
         case .app:
             Notice(title: "Drag an app to another speaker.", detail: "The first time, macOS asks for your OK.")
         case .permission:
-            Notice(title: "Press Allow.", detail: "Then the sound moves. Nothing is recorded.")
+            Notice(title: "Press Allow.", detail: "Then it goes through. Nothing is recorded.")
         case .denied:
-            Notice(title: "macOS is blocking the move.", detail: "Turn on Router in Settings and it goes through.",
+            Notice(title: "macOS is blocking Router.", detail: "Turn it on in Settings and it goes through.",
                    choices: [.init(title: "Open Settings", isMain: true, action: .openPermissionSettings)])
         case .chrome:
             Notice(title: "Chrome can go tab by tab.", detail: "Connect it, and drag each tab to its own speaker.",
@@ -66,7 +66,7 @@ extension Notice {
         case .microphone:
             Notice(title: "macOS asks about the microphone.", detail: "This speaker has one. Either answer is fine.")
         case .farewell:
-            Notice(title: "That's it.", detail: "Click an app for its volume.",
+            Notice(title: "That's it.", detail: "Click a speaker for its volume.",
                    choices: opensAtLogin ? [] : [.init(title: "Open at login", action: .openAtLogin)])
         }
     }

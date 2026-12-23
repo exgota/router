@@ -35,8 +35,11 @@ You need an Apple silicon Mac with macOS 15 or later. Updates install themselves
   stays there, also after a restart.
 - **Everything else.** This chip stands for every app you never placed. Drag it, and they all move
   along. Drop an app on it to make that app follow again.
-- **Volume per app.** Click an app. 100 is the sound as it is, and 200 is about twice as loud.
-- **Chrome tabs.** Click Chrome to see its tabs, and drag one to its own speaker.
+- **Volume per speaker, up to 200.** Click a speaker, or an app on it. Up to 100 it is the speaker's own
+  volume, the same as in Control Center. 200 is about twice as loud. Monitors that have no volume in
+  macOS get one too.
+- **Chrome tabs.** Click Chrome to see its tabs, and drag one to its own speaker. Drag it back to
+  Chrome's speaker, and it is one of Chrome's tabs again.
 - **Unplugging is fine.** The apps on that speaker move to "Everything else", and go back when you
   plug it in again.
 
@@ -44,8 +47,8 @@ Right-click the menu bar icon for Open at Login and Quit.
 
 ## What it asks for
 
-- **System Audio Recording**, when you move the first app. Its sound passes through Router on the way
-  to the other speaker. Router records nothing.
+- **System Audio Recording**, when you move the first app or go above 100. The sound then passes
+  through Router on the way to the speaker. Router records nothing.
 - **An extension in Chrome**, only if you want single tabs. Chrome warns that it can read every site.
   It looks for tabs that play, and tells Router their titles and icons.
 - **The microphone, for Chrome**, only if the speaker is a headset with a microphone in it. macOS asks
@@ -59,20 +62,21 @@ a new version.
 - Tabs work in Chrome only. Other browsers move as one app.
 - A video embedded from another site, or a page without https, can't be moved as a tab. The panel says
   so.
-- A few pages make sound without a player (Web Audio). A tab like that can't be turned down on its
-  own, and gets louder along with a boosted tab on the same speaker.
+- Some tabs that were open before the extension have to be reloaded once. The panel has a button for it.
+- Router has no volume per app. Most apps and sites have their own.
 - An app that normally plays on a device with more than two channels, like a larger audio interface,
-  gets quieter when you move it. Turn it up with its slider.
-- On macOS 26, a moved app can drop out now and then for up to about two seconds. That is a
+  gets quieter when you move it.
+- On macOS 26, a moved app can drop out now and then, usually for less than two seconds, and for up to
+  seven if the sound has silent pauses. That is a
   [fault in macOS](https://developer.apple.com/forums/thread/825780) that Router repairs as it happens.
 - The first fraction of a second of a freshly opened app can come out of the Mac's own output.
 - Bluetooth speakers have a delay, so an app on one is slightly behind an app on a wired one.
 
 ## How it works
 
-Apps you never placed are left alone and don't pass through Router. For a placed app, a Core Audio
-process tap silences its normal output and hands the sound to Router, which plays it on the chosen
-speaker. Quit Router and everything goes back to the Mac's output.
+Apps you never placed are left alone and don't pass through Router, unless you boost their speaker. For
+a placed app, a Core Audio process tap silences its normal output and hands the sound to Router, which
+plays it on the chosen speaker. Quit Router and everything goes back to the Mac's output.
 
 Chrome plays all tabs from one process, so a tap can't tell them apart. The extension moves a page's
 sound with `setSinkId`. Chrome allows that only to pages that may use the microphone, so the extension

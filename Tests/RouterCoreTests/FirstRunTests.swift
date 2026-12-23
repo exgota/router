@@ -53,9 +53,9 @@ final class FirstRunTests: XCTestCase {
         XCTAssertEqual(firstRun.guide, .tune)
         XCTAssertNil(backend.tune)
         board.pickUp(tune)
-        XCTAssertEqual(backend.tune, TabSound(speaker: "pa", gain: 1))
+        XCTAssertEqual(backend.tune, TuneSound(speaker: "pa", gain: 1))
         board.move(tune, to: .speaker("mini"))
-        XCTAssertEqual(backend.tune, TabSound(speaker: "mini", gain: 1))
+        XCTAssertEqual(backend.tune, TuneSound(speaker: "mini", gain: 1))
         XCTAssertTrue(backend.routes.isEmpty, "the tune is not another app's sound and needs no permission")
         XCTAssertEqual(firstRun.guide, .playSomething)
 

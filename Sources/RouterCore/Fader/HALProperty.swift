@@ -182,6 +182,17 @@ extension AudioObjectID {
         return value != 0
     }
 
+    static func readOwnProcess() -> AudioObjectID? {
+        try? readProcessList().first { try $0.readProcessPID() == getpid() }
+    }
+
+    /// The speakers a process plays on right now.
+    func readSpeakersInUse() -> Set<String> {
+        guard readProcessIsRunningOutput() else { return [] }
+        let devices = try? readArray(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput, of: AudioObjectID.self)
+        return Set((devices ?? []).compactMap { try? $0.readDeviceUID() })
+    }
+
     func readProcessIsRunningInput() -> Bool {
         var value: UInt32 = 0
         try? read(kAudioProcessPropertyIsRunningInput, into: &value)

@@ -15,6 +15,7 @@ import Foundation
 //   audio_route_check output PID SPEAKER_UID SECONDS HERTZ... what one process sends to a speaker
 //   audio_route_check browser SECONDS                 a stand-in browser: "low tab" plays 440 Hz and
 //                                                     "high tab" 880, and the app can move each
+//   audio_route_check volume SPEAKER_UID [LEVEL]      reads or sets a silent speaker's own volume, 0 to 1
 //   audio_route_check permissions
 //   audio_route_check test_speaker UID NAME SECONDS   a speaker that is unplugged after SECONDS
 //   audio_route_check panel PID                       everything on the open panel
@@ -95,9 +96,18 @@ func runTestSpeaker(uid: String, name: String, seconds: Double) {
         kAudioAggregateDeviceUIDKey: uid,
         kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: text(loopback, kAudioDevicePropertyDeviceUID)]],
     ]
+    // macOS keeps the speaker of a run that was stopped halfway.
+    for left in outputs() where text(left, kAudioDevicePropertyDeviceUID) == uid {
+        check(AudioHardwareDestroyAggregateDevice(left), "remove the old \(name)")
+    }
     var aggregate = AudioObjectID(0)
     check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregate), "plug in \(name)")
-    Thread.sleep(forTimeInterval: seconds)
+    signal(SIGTERM, SIG_IGN)
+    let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    let end = DispatchSemaphore(value: 0)
+    stop.setEventHandler { end.signal() }
+    stop.resume()
+    _ = end.wait(timeout: .now() + seconds)
     check(AudioHardwareDestroyAggregateDevice(aggregate), "unplug \(name)")
 }
 
@@ -122,7 +132,9 @@ func panelElements(_ pid: pid_t) -> [(name: String, value: String, role: String,
     func visit(_ element: AXUIElement, _ depth: Int) {
         let name = [kAXDescriptionAttribute, kAXTitleAttribute].compactMap { attribute(element, $0, as: String.self) }
             .first { !$0.isEmpty } ?? ""
-        let value = attribute(element, kAXValueAttribute, as: String.self) ?? ""
+        // A slider keeps what it says in the description.
+        let value = attribute(element, kAXValueAttribute, as: String.self)
+            ?? attribute(element, kAXValueDescriptionAttribute, as: String.self) ?? ""
         if !name.isEmpty || !value.isEmpty {
             found.append((name, value, attribute(element, kAXRoleAttribute, as: String.self) ?? "", frame(of: element)))
         }
@@ -246,7 +258,7 @@ final class StandInBrowser {
     private struct Tab {
         let id: String, title: String, tone: Tone
         var queue: AudioQueueRef
-        var sound: [String: Any] = [:]
+        var speaker: String?
     }
 
     private var tabs = [("s:1", "low tab", 440.0), ("s:2", "high tab", 880.0)].map { id, title, hertz in
@@ -258,8 +270,14 @@ final class StandInBrowser {
         while true {
             if let socket = connect() {
                 send(["browser": "exe:" + Bundle.main.executablePath!], to: socket)
-                send(["tabs": tabs.map { ["id": $0.id, "title": $0.title, "site": "", "icon": "", "isPlaying": true] }], to: socket)
-                while let message = receive(from: socket) { obey(message["sounds"] as? [String: [String: Any]] ?? [:]) }
+                while let message = receive(from: socket) {
+                    // The app says which extension it wants, and this is always the right one.
+                    if let version = message["version"] as? String {
+                        let list = tabs.map { ["id": $0.id, "title": $0.title, "site": "", "icon": "", "isPlaying": true] as [String: Any] }
+                        send(["version": version, "tabs": list], to: socket)
+                    }
+                    if let sounds = message["sounds"] as? [String: String] { obey(sounds) }
+                }
                 close(socket)
                 obey([:])
             }
@@ -267,17 +285,13 @@ final class StandInBrowser {
         }
     }
 
-    private func obey(_ sounds: [String: [String: Any]]) {
-        for index in tabs.indices {
-            let (before, after) = (tabs[index].sound, sounds[tabs[index].id] ?? [:])
-            tabs[index].sound = after
-            if before["speaker"] as? String != after["speaker"] as? String {
-                AudioQueueDispose(tabs[index].queue, true)
-                let uid = outputs().first { text($0, kAudioObjectPropertyName) == after["speaker"] as? String }
-                    .map { text($0, kAudioDevicePropertyDeviceUID) }
-                tabs[index].queue = startTone(tabs[index].tone, on: uid)
-            }
-            AudioQueueSetParameter(tabs[index].queue, kAudioQueueParam_Volume, (after["gain"] as? NSNumber)?.floatValue ?? 1)
+    private func obey(_ sounds: [String: String]) {
+        for index in tabs.indices where tabs[index].speaker != sounds[tabs[index].id] {
+            tabs[index].speaker = sounds[tabs[index].id]
+            AudioQueueDispose(tabs[index].queue, true)
+            let uid = outputs().first { text($0, kAudioObjectPropertyName) == tabs[index].speaker }
+                .map { text($0, kAudioDevicePropertyDeviceUID) }
+            tabs[index].queue = startTone(tabs[index].tone, on: uid)
         }
     }
 
@@ -420,6 +434,19 @@ case "default":
     var id = device(arguments[1])
     check(AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
                                      UInt32(MemoryLayout<AudioObjectID>.size), &id), "change the default output")
+case "volume":
+    let id = device(arguments[1])
+    // Setting a volume can unmute, and then a real speaker would be heard.
+    guard property(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, UInt32(0)) == kAudioDeviceTransportTypeVirtual
+    else { fail("\(arguments[1]) is not a virtual speaker") }
+    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                                             mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+    if arguments.count > 2 {
+        var level = Float32(number(2))
+        check(AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &level), "set the volume")
+    }
+    guard let level = property(id, address.mSelector, kAudioDevicePropertyScopeOutput, Float32(0)) else { fail("no volume") }
+    print(String(format: "%.3f", level))
 case "playing":
     for process in objects(system, kAudioHardwarePropertyProcessObjectList) {
         guard property(process, kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal, UInt32(0)) == 1 else { continue }

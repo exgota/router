@@ -66,14 +66,14 @@ enum SpeakerMonitor {
     /// 'vmvc', the slider in Control Center.
     static let virtualMainVolume = AudioObjectPropertySelector(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
 
-    static func volume(of id: AudioObjectID) -> Float? {
+    static func volume(of id: AudioObjectID) -> HardwareVolume? {
         var volume: Float32 = 0
         guard (try? id.read(virtualMainVolume, scope: kAudioDevicePropertyScopeOutput, into: &volume)) != nil
         else { return nil }
-        return isMuted(id) ? 0 : volume
+        return HardwareVolume(level: volume, isMuted: isMuted(id))
     }
 
-    static func isMuted(_ id: AudioObjectID) -> Bool {
+    private static func isMuted(_ id: AudioObjectID) -> Bool {
         var muted: UInt32 = 0
         try? id.read(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, into: &muted)
         return muted != 0
@@ -81,7 +81,7 @@ enum SpeakerMonitor {
 
     static func setVolume(_ volume: Float, of id: AudioObjectID) {
         try? id.write(virtualMainVolume, scope: kAudioDevicePropertyScopeOutput, value: Float32(volume))
-        if volume > 0, isMuted(id) {
+        if isMuted(id) {
             try? id.write(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, value: UInt32(0))
         }
     }
