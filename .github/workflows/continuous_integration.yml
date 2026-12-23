@@ -36,7 +36,7 @@ jobs:
             done
           done
           mkdir checks
-          cp -R build/Router.app .build/release/audio_route_check scripts/check_helpers.py scripts/check_routes scripts/check_tabs checks/
+          cp -R build/Router.app .build/release/audio_route_check scripts/check_helpers.py scripts/check_routes scripts/check_tabs scripts/check_long_play checks/
           cd checks
           sleep 3
           ./audio_route_check permissions
@@ -48,6 +48,10 @@ jobs:
         if: always()
         working-directory: checks
         run: ./check_tabs
+      - name: Leave both playing on a busy Mac
+        if: always()
+        working-directory: checks
+        run: ./check_long_play
       - name: Picture of the screen
         if: failure()
         run: screencapture -x screen.png

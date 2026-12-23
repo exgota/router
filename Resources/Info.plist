@@ -10,8 +10,8 @@
 	<key>CFBundleName</key><string>Router</string>
 	<key>CFBundleDisplayName</key><string>Router</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.1.0</string>
-	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleShortVersionString</key><string>0.1.1</string>
+	<key>CFBundleVersion</key><string>2</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSAudioCaptureUsageDescription</key><string>This is how an app's sound gets to the speaker you dropped it on. Nothing is recorded or sent anywhere.</string>

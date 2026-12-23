@@ -3,4 +3,4 @@
 set -eu
 cd "$(dirname "$0")/.."
 ssh peer 'mkdir -p ~/Developer/speaker_router_test'
-rsync -a "build/Router.app" .build/release/audio_route_check scripts/check_helpers.py scripts/check_routes scripts/check_tabs scripts/check_extension.mjs scripts/record_panel peer:Developer/speaker_router_test/
+rsync -a "build/Router.app" .build/release/audio_route_check scripts/check_helpers.py scripts/check_routes scripts/check_tabs scripts/check_long_play scripts/check_extension.mjs scripts/record_panel peer:Developer/speaker_router_test/

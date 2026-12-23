@@ -63,6 +63,8 @@ a new version.
   own, and gets louder along with a boosted tab on the same speaker.
 - An app that normally plays on a device with more than two channels, like a larger audio interface,
   gets quieter when you move it. Turn it up with its slider.
+- On macOS 26, a moved app can drop out now and then for up to about two seconds. That is a
+  [fault in macOS](https://developer.apple.com/forums/thread/825780) that Router repairs as it happens.
 - The first fraction of a second of a freshly opened app can come out of the Mac's own output.
 - Bluetooth speakers have a delay, so an app on one is slightly behind an app on a wired one.
 

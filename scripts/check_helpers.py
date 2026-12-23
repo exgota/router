@@ -1,4 +1,4 @@
-"""What check_routes and check_tabs share: running the app, reading its panel, measuring sound."""
+"""What the sound checks share: running the app, reading its panel, measuring sound."""
 import json
 import os
 import signal
