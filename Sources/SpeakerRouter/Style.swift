@@ -12,7 +12,7 @@ enum Style {
     static let accentText = Color(red: 0xB9 / 255, green: 0xAD / 255, blue: 0xFF / 255)
     static let target = Color(red: 0x27 / 255, green: 0x26 / 255, blue: 0x43 / 255)
 
-    static let corner: CGFloat = 22
+    static let corner: CGFloat = 16
     /// Icons making room, and an icon landing where it was dropped.
     static let settle = Animation.spring(duration: 0.28, bounce: 0.14)
     static let hover = Animation.easeOut(duration: 0.12)

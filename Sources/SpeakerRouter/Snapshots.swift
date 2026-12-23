@@ -20,9 +20,9 @@ enum Snapshots {
         save(BoardView(board: board), "2_sorted", folder)
 
         let chrome = BoardItem.app("com.google.Chrome")
-        save(BoardView(board: board, drag: .init(item: chrome, grip: .zero, pointer: CGPoint(x: 262, y: 206),
+        save(BoardView(board: board, drag: .init(item: chrome, grip: .zero, pointer: CGPoint(x: 205, y: 138),
                                                  target: .speaker("mini"), tilt: -5)), "3_dragging", folder)
-        save(BoardView(board: board, drag: .init(item: .app("us.zoom.xos"), grip: .zero, pointer: CGPoint(x: 330, y: 44),
+        save(BoardView(board: board, drag: .init(item: .app("us.zoom.xos"), grip: .zero, pointer: CGPoint(x: 236, y: 29),
                                                  target: .everythingElse, tilt: 3)), "4_onto_everything_else", folder)
         board.setVolume(0.6, of: "us.zoom.xos")
         save(BoardView(board: board, volume: .app("us.zoom.xos")), "5_volume", folder)

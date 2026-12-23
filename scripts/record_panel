@@ -9,6 +9,9 @@ import time
 
 FOLDER = os.getcwd()
 CHECK = os.path.join(FOLDER, "audio_route_check")
+# screencapture does not replace a recording.
+if os.path.exists("panel.mov"):
+    os.remove("panel.mov")
 application = subprocess.Popen([os.path.join(FOLDER, "Speaker Router.app/Contents/MacOS/SpeakerRouter"), "--demo", "--open"])
 
 

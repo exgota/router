@@ -78,14 +78,22 @@ final class ProcessTap: @unchecked Sendable {
         try checked(AudioHardwareCreateProcessTap(description, &tap), "create process tap")
         (tapID, tapDescription) = (tap, description)
 
+        let speakers = output.id.memberSpeakerUIDs ?? [output.uid]
+        guard let clock = speakers.first else {
+            throw HALError.operation(kAudioHardwareBadDeviceError, "find a speaker in \(output.uid)")
+        }
         let aggregateDescription: [String: Any] = [
             kAudioAggregateDeviceNameKey: "\(Self.aggregateNamePrefix) aggregate #\(processObjectIDs.first ?? 0)",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: output.uid,
-            kAudioAggregateDeviceClockDeviceKey: output.uid,
+            kAudioAggregateDeviceMainSubDeviceKey: clock,
+            kAudioAggregateDeviceClockDeviceKey: clock,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output.uid]],
+            // Stacked means every member plays the same sound, like a Multi-Output Device.
+            kAudioAggregateDeviceIsStackedKey: speakers.count > 1,
+            kAudioAggregateDeviceSubDeviceListKey: speakers.map {
+                [kAudioSubDeviceUIDKey: $0, kAudioSubDeviceDriftCompensationKey: $0 != clock] as [String: Any]
+            },
             kAudioAggregateDeviceTapListKey: [[
                 kAudioSubTapUIDKey: description.uuid.uuidString,
                 kAudioSubTapDriftCompensationKey: true,
@@ -223,6 +231,20 @@ final class ProcessTap: @unchecked Sendable {
                 gain: gain
             )
         }
+    }
+}
+
+private extension AudioObjectID {
+    /// The speakers a Multi-Output or aggregate device is made of; nil for an ordinary speaker. An
+    /// aggregate inside another aggregate stays silent, so its members are used directly.
+    var memberSpeakerUIDs: [String]? {
+        var transport: UInt32 = 0
+        try? read(kAudioDevicePropertyTransportType, into: &transport)
+        guard transport == kAudioDeviceTransportTypeAggregate,
+              let members = try? readArray(kAudioAggregateDevicePropertyActiveSubDeviceList, of: AudioObjectID.self)
+        else { return nil }
+        return members.filter { $0.channelCount(scope: kAudioDevicePropertyScopeOutput) > 0 }
+            .compactMap { try? $0.readDeviceUID() }
     }
 }
 

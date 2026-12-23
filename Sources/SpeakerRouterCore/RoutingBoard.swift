@@ -154,10 +154,6 @@ public final class RoutingBoard {
         }
     }
 
-    public var hasPlacements: Bool {
-        apps.contains { !followsEverythingElse($0) }
-    }
-
     public func volume(of app: BoardApp.ID) -> Float { memory.volumes[app] ?? 1 }
 
     /// Taps are needed only for sound that would otherwise come out somewhere else or too loud.
@@ -198,8 +194,8 @@ public final class RoutingBoard {
     }
 
     public func setVolume(_ volume: Float, of app: BoardApp.ID) {
-        let volume = max(0, min(1, volume))
-        memory.volumes[app] = volume < 0.999 ? volume : nil
+        // The last bit of the slider counts as full, where an app needs no tap.
+        memory.volumes[app] = volume < 0.97 ? max(0, volume) : nil
         commit()
     }
 

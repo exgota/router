@@ -17,21 +17,21 @@ struct SpeakerRow<Drawer: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: 9) {
                 Image(systemName: row.speaker.symbol)
-                    .font(.system(size: 17))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(isTarget ? Style.accentText : Style.quiet)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 2) {
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
                     Text(row.speaker.name)
-                        .font(.system(size: 14.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Style.text)
                         .lineLimit(row.isConnected ? 2 : 1)
                     if !row.isConnected {
-                        Text("Not connected").font(.system(size: 12)).foregroundStyle(Style.quiet)
+                        Text("Not connected").font(.system(size: 11)).foregroundStyle(Style.quiet)
                     }
                 }
-                .frame(width: BoardLayout.speakerWidth - 34, alignment: .leading)
+                .frame(width: BoardLayout.speakerWidth - 27, alignment: .leading)
                 Spacer(minLength: 0)
             }
             .opacity(row.isConnected ? 1 : 0.5)
@@ -49,19 +49,19 @@ struct SpeakerRow<Drawer: View>: View {
 }
 
 struct EverythingElseChip: View {
-    let title: String
+    static let title = "Everything else"
     let isTarget: Bool
     let isHeld: Bool
 
     var body: some View {
-        Text(title)
-            .font(.system(size: 13))
+        Text(Self.title)
+            .font(.system(size: 12))
             .foregroundStyle(isTarget ? Style.text : Style.text.opacity(0.86))
             .lineLimit(1)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 9)
             .frame(height: BoardLayout.chipHeight)
             .background(isTarget ? Style.accent.opacity(0.55) : isHeld ? Style.chipHeld : Style.chip,
-                        in: .rect(cornerRadius: 9, style: .continuous))
+                        in: .rect(cornerRadius: 7, style: .continuous))
     }
 }
 
@@ -96,16 +96,17 @@ struct VolumeSlider: View {
     let name: String
     let level: Float
     let set: (Float) -> Void
-    private let knob: CGFloat = 18
+    private var percent: Int { Int((level * 100).rounded()) }
+    private let knob: CGFloat = 14
 
     var body: some View {
-        HStack(spacing: 14) {
-            Text(name).foregroundStyle(Style.text).lineLimit(1).frame(width: 128, alignment: .leading)
+        HStack(spacing: 10) {
+            Text(name).foregroundStyle(Style.text).lineLimit(1).frame(width: 96, alignment: .leading).accessibilityHidden(true)
             GeometryReader { track in
                 let travel = track.size.width - knob
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Style.chipHeld).frame(height: 5)
-                    Capsule().fill(Style.accent).frame(width: knob / 2 + travel * CGFloat(level), height: 5)
+                    Capsule().fill(Style.chipHeld).frame(height: 4)
+                    Capsule().fill(Style.accent).frame(width: knob / 2 + travel * CGFloat(level), height: 4)
                     Circle().fill(Color(white: 0.95)).frame(width: knob, height: knob)
                         .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                         .offset(x: travel * CGFloat(level))
@@ -115,29 +116,30 @@ struct VolumeSlider: View {
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     set(Float(max(0, min(1, (value.location.x - knob / 2) / travel))))
                 })
+                .accessibilityElement()
+                .accessibilityLabel("\(name) volume")
+                .accessibilityValue("\(percent) percent")
+                .accessibilityAdjustableAction { set(level + ($0 == .increment ? 0.05 : -0.05)) }
             }
-            Text("\(Int((level * 100).rounded()))").monospacedDigit().foregroundStyle(Style.quiet)
-                .frame(width: 30, alignment: .trailing)
+            Text("\(percent)").monospacedDigit().foregroundStyle(Style.quiet)
+                .frame(width: 24, alignment: .trailing)
+                .accessibilityHidden(true)
         }
-        .font(.system(size: 13.5))
+        .font(.system(size: 12))
         .padding(.horizontal, BoardLayout.sideInset)
-        .padding(.bottom, 14)
+        .padding(.bottom, 12)
         .frame(height: BoardLayout.volumeHeight)
-        .accessibilityElement()
-        .accessibilityLabel("\(name) volume")
-        .accessibilityValue("\(Int((level * 100).rounded())) percent")
-        .accessibilityAdjustableAction { set(level + ($0 == .increment ? 0.05 : -0.05)) }
     }
 }
 
 struct ChipButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13))
+            .font(.system(size: 12))
             .foregroundStyle(Style.text)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(configuration.isPressed ? Style.chipHeld : Style.chip, in: .rect(cornerRadius: 9, style: .continuous))
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(configuration.isPressed ? Style.chipHeld : Style.chip, in: .rect(cornerRadius: 7, style: .continuous))
             .fixedSize()
     }
 }

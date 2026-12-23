@@ -8,6 +8,7 @@ import Foundation
 //
 //   audio_route_check speakers
 //   audio_route_check default SPEAKER_UID
+//   audio_route_check playing                         each process that plays, and on which speakers
 //   audio_route_check tone HERTZ SECONDS [SPEAKER_UID]
 //   audio_route_check loopback SPEAKER_UID SECONDS HERTZ...   what a loopback device received
 //   audio_route_check output PID SPEAKER_UID SECONDS HERTZ... what one process sends to a speaker
@@ -44,16 +45,20 @@ func text(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> S
     (property(object, selector, kAudioObjectPropertyScopeGlobal, "" as CFString) as String?) ?? ""
 }
 
-func outputs() -> [AudioObjectID] {
-    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
-                                             mScope: kAudioObjectPropertyScopeGlobal,
-                                             mElement: kAudioObjectPropertyElementMain)
+let system = AudioObjectID(kAudioObjectSystemObject)
+
+func objects(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+             _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     var size: UInt32 = 0
-    let system = AudioObjectID(kAudioObjectSystemObject)
-    check(AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size), "device list")
+    check(AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size), "list")
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    check(AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids), "device list")
-    return ids.filter { (property($0, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioDevicePropertyScopeOutput, UInt32(0)) ?? 0) != 0 }
+    check(AudioObjectGetPropertyData(object, &address, 0, nil, &size, &ids), "list")
+    return ids
+}
+
+func outputs() -> [AudioObjectID] {
+    objects(system, kAudioHardwarePropertyDevices).filter { (property($0, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioDevicePropertyScopeOutput, UInt32(0)) ?? 0) != 0 }
 }
 
 func device(_ uid: String) -> AudioObjectID {
@@ -239,8 +244,10 @@ final class Meter: @unchecked Sendable {
             var (sine, cosine) = (0.0, 0.0)
             for index in 0 ..< window {
                 let angle = 2 * .pi * hertz * Double(index) / rate
-                sine += Double(samples[start + index]) * sin(angle)
-                cosine += Double(samples[start + index]) * cos(angle)
+                // A Hann window: a tone that starts mid-window does not smear into other frequencies.
+                let sample = Double(samples[start + index]) * (1 - cos(2 * .pi * Double(index) / Double(window)))
+                sine += sample * sin(angle)
+                cosine += sample * cos(angle)
             }
             peak = max(peak, 2 * (sine * sine + cosine * cosine).squareRoot() / Double(window))
         }
@@ -310,6 +317,14 @@ case "default":
     var id = device(arguments[1])
     check(AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
                                      UInt32(MemoryLayout<AudioObjectID>.size), &id), "change the default output")
+case "playing":
+    for process in objects(system, kAudioHardwarePropertyProcessObjectList) {
+        guard property(process, kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal, UInt32(0)) == 1 else { continue }
+        let speakers = objects(process, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)
+            .map { text($0, kAudioObjectPropertyName) }.joined(separator: " + ")
+        let pid = property(process, kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal, pid_t(0)) ?? 0
+        print("\(pid) \(text(process, kAudioProcessPropertyBundleID)): \(speakers)")
+    }
 case "tone":
     play(hertz: number(1), seconds: number(2), on: arguments.count > 3 ? arguments[3] : nil)
 case "loopback":

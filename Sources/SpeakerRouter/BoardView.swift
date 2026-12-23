@@ -23,7 +23,7 @@ struct BoardView: View {
     var openPermissionSettings: () -> Void = {}
     var close: () -> Void = {}
 
-    @State private var chipWidth: CGFloat = 113
+    @State private var chipWidth: CGFloat = 101
     @State var volume: VolumeTarget?
     @State var drag: Drag?
     /// The icon that was just dropped stays on top until it has landed.
@@ -105,25 +105,27 @@ struct BoardView: View {
         return Group {
             switch item {
             case .everythingElse:
-                EverythingElseChip(title: chipTitle, isTarget: drag?.target == .everythingElse, isHeld: isHeld)
+                EverythingElseChip(isTarget: drag?.target == .everythingElse, isHeld: isHeld)
             case let .app(id):
                 AppIcon(id: id).opacity(isDimmed && !isHeld ? 0.5 : 1)
             }
         }
         .overlay {
             if selection == item {
-                RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Style.accent, lineWidth: 2)
-                    .padding(-3)
+                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Style.accent, lineWidth: 2)
+                    .padding(-2)
             }
         }
-        .scaleEffect(isHeld ? 1.08 : pressed == item ? 0.97 : 1)
+        .scaleEffect(isHeld ? 1.12 : pressed == item ? 0.97 : 1)
         .rotationEffect(.degrees(isHeld && !reducesMotion ? drag!.tilt : 0))
-        .shadow(color: .black.opacity(isHeld ? 0.5 : 0), radius: isHeld ? 9 : 0, y: isHeld ? 9 : 0)
-        .offset(y: hovered == item && drag == nil && pressed == nil && !reducesMotion ? -2 : 0)
+        .shadow(color: .black.opacity(isHeld ? 0.5 : 0), radius: isHeld ? 7 : 0, y: isHeld ? 6 : 0)
+        .offset(y: hovered == item && drag == nil && pressed == nil && !reducesMotion ? -1.5 : 0)
         .animation(Style.hover, value: isHeld)
         .animation(Style.hover, value: hovered)
         .animation(Style.hover, value: pressed)
         .animation(.interactiveSpring(response: 0.3, dampingFraction: 0.7), value: drag?.tilt)
+        // Without this the tilt's spring also animates the position, and the icon trails the pointer.
+        .geometryGroup()
         .position(center)
         // Under the pointer there is no animation; everywhere else icons spring to their place.
         .animation(isHeld ? nil : motion, value: center)
@@ -141,10 +143,8 @@ struct BoardView: View {
         }
     }
 
-    private var chipTitle: String { board.hasPlacements ? "Everything else" : "Everything" }
-
     private var chipMeasure: some View {
-        EverythingElseChip(title: chipTitle, isTarget: false, isHeld: false)
+        EverythingElseChip(isTarget: false, isHeld: false)
             .fixedSize()
             .hidden()
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth = $0 }
@@ -152,7 +152,7 @@ struct BoardView: View {
     }
 
     private func name(of item: BoardItem) -> String {
-        guard case let .app(id) = item else { return chipTitle }
+        guard case let .app(id) = item else { return EverythingElseChip.title }
         return board.apps.first { $0.id == id }?.name ?? id
     }
 
@@ -284,9 +284,9 @@ struct BoardView: View {
     // MARK: - Permission
 
     private var permission: some View {
-        HStack(spacing: 14) {
-            Text("To move sound between speakers, turn on System Audio Recording for Speaker Router.")
-                .font(.system(size: 12.5))
+        HStack(spacing: 10) {
+            Text("Turn on System Audio Recording to move apps between speakers.")
+                .font(.system(size: 11.5))
                 .foregroundStyle(Style.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)

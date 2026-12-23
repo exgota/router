@@ -104,7 +104,8 @@ def stop(child):
 
 if any("AUDIBLE" in marks for _, _, marks in speakers()):
     sys.exit("a speaker is not muted, so nothing is tested")
-names = {LOOPBACK: "BlackHole 2ch", BUILT_IN: "MacBook Neo"}
+TEST_SPEAKER = "speaker-router-test-1"
+names = {LOOPBACK: "BlackHole 2ch", BUILT_IN: "MacBook Neo", TEST_SPEAKER: "Test Speaker"}
 original_default = default_speaker()
 saved_settings = subprocess.run(["defaults", "export", SETTINGS, "-"], capture_output=True).stdout
 subprocess.run(["defaults", "delete", SETTINGS], capture_output=True)
@@ -124,11 +125,11 @@ try:
 
     run("click", application.pid, "tone_low")
     time.sleep(0.4)
-    run("click", application.pid, "tone_low volume", 0.607)
+    run("click", application.pid, "tone_low volume", 0.5)
     time.sleep(0.5)
     level = heard()
     expect_true("its volume slider turns it down", -34 < level[0] < -26, "low %.1f" % level[0])
-    run("click", application.pid, "tone_low volume", 0.86)
+    run("click", application.pid, "tone_low volume", 0.99)
     time.sleep(0.3)
     run("click", application.pid, "tone_low")
     time.sleep(0.4)
@@ -157,11 +158,11 @@ try:
     time.sleep(1.5)
     expect("restart the low app: it goes to its speaker by itself", heard(), None, -12)
 
-    test_speaker = start(CHECK, "test_speaker", "speaker-router-test-1", "Test Speaker", 9)
+    test_speaker = start(CHECK, "test_speaker", TEST_SPEAKER, names[TEST_SPEAKER], 9)
     time.sleep(1.5)
-    run("drag", application.pid, "tone_low", "Test Speaker")
+    run("drag", application.pid, "tone_low", names[TEST_SPEAKER])
     time.sleep(0.7)
-    expect_true("a new speaker appears and takes low", row_of(application, "tone_low") != names[BUILT_IN])
+    expect_true("a new speaker appears and takes low", row_of(application, "tone_low") == names[TEST_SPEAKER])
     expect("low plays through the test speaker", heard(), -12, -12)
     test_speaker.wait(15)
     time.sleep(1.2)

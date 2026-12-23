@@ -4,15 +4,15 @@ import SwiftUI
 /// Where everything on the board sits. Every icon is placed from here in one coordinate space, so
 /// the icon being dragged is the same view before, during and after the drag.
 struct BoardLayout: Equatable {
-    static let width: CGFloat = 460
-    static let rowHeight: CGFloat = 80
-    static let volumeHeight: CGFloat = 46
-    static let permissionHeight: CGFloat = 60
-    static let sideInset: CGFloat = 20
-    static let speakerWidth: CGFloat = 154
-    static let iconSize: CGFloat = 42
-    static let chipHeight: CGFloat = 34
-    static let spacing: CGFloat = 8
+    static let width: CGFloat = 350
+    static let rowHeight: CGFloat = 54
+    static let volumeHeight: CGFloat = 34
+    static let permissionHeight: CGFloat = 52
+    static let sideInset: CGFloat = 14
+    static let speakerWidth: CGFloat = 120
+    static let iconSize: CGFloat = 32
+    static let chipHeight: CGFloat = 25
+    static let spacing: CGFloat = 5
 
     struct Row: Equatable, Identifiable {
         let id: Speaker.ID
@@ -43,15 +43,18 @@ struct BoardLayout: Equatable {
         if row.hasEverythingElse {
             sizes.insert((.everythingElse, CGSize(width: chipWidth, height: Self.chipHeight)), at: 0)
         }
-        // App icons have empty space around them; 4 points of it line their edge up with the rest.
-        let right = Self.width - Self.sideInset + (row.apps.isEmpty ? 0 : 4)
+        // App icons have empty space around them; 3 points of it line their edge up with the rest.
+        let right = Self.width - Self.sideInset + (row.apps.isEmpty ? 0 : 3)
         let available = right - Self.sideInset - Self.speakerWidth
         let total = sizes.reduce(0) { $0 + $1.1.width }
-        let step = sizes.count > 1 ? min(Self.spacing, (available - total) / CGFloat(sizes.count - 1)) : 0
-        var x = right - total - step * CGFloat(max(0, sizes.count - 1))
+        // "Everything else" keeps its distance; only icons move over each other.
+        let chipGap: CGFloat = row.hasEverythingElse && !row.apps.isEmpty ? 3 : 0
+        let gaps = CGFloat(max(0, row.apps.count - 1))
+        let step = gaps > 0 ? min(Self.spacing, (available - total - chipGap) / gaps) : 0
+        var x = right - total - chipGap - step * gaps
         for (item, size) in sizes {
             items[item] = CGRect(x: x, y: midY - size.height / 2, width: size.width, height: size.height)
-            x += size.width + step
+            x += size.width + (item == .everythingElse ? chipGap : step)
         }
     }
 

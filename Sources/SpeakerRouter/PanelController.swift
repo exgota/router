@@ -15,7 +15,7 @@ final class PanelController: NSObject {
     }
 
     /// Room around the panel for its shadow and for an icon dragged past the edge.
-    private static let margin: CGFloat = 56
+    private static let margin: CGFloat = 48
 
     private let board: RoutingBoard
     private let onVisibilityChange: (Bool) -> Void
@@ -56,7 +56,7 @@ final class PanelController: NSObject {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
         }, close: { [weak self] in self?.hide() })
         let content = view
-            .shadow(color: .black.opacity(0.38), radius: 20, y: 10)
+            .shadow(color: .black.opacity(0.38), radius: 16, y: 8)
             .padding(.horizontal, Self.margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
