@@ -19,7 +19,9 @@ final class AppMonitor {
     /// choice it made.
     func defaultSpeakerChanged() { elsewhereSince.removeAll() }
 
-    func entries(placed: Set<BoardApp.ID>, defaultSpeaker: Speaker.ID?) -> [Entry]? {
+    /// `browsers` have the extension. Their tabs can be on any speaker, so what the process plays on
+    /// says nothing about the browser.
+    func entries(placed: Set<BoardApp.ID>, browsers: Set<BoardApp.ID>, defaultSpeaker: Speaker.ID?) -> [Entry]? {
         guard let objectIDs = try? AudioObjectID.readProcessList() else { return nil }
 
         struct Group {
@@ -51,8 +53,9 @@ final class AppMonitor {
         for (key, group) in groups {
             if group.isPlaying, group.identity.isRegular { heard[key] = group.pids }
             guard group.isPlaying || heard[key] != nil || placed.contains(key) else { continue }
-            let app = BoardApp(id: key, name: group.identity.name, isPlaying: group.isPlaying,
-                               ownSpeaker: ownSpeaker(of: key, playingOn: group.speakers, defaultSpeaker: defaultSpeaker))
+            let own = browsers.contains(key) ? nil
+                : ownSpeaker(of: key, playingOn: group.speakers, defaultSpeaker: defaultSpeaker)
+            let app = BoardApp(id: key, name: group.identity.name, isPlaying: group.isPlaying, ownSpeaker: own)
             entries.append(Entry(app: app, processObjectIDs: group.objects.sorted()))
         }
         // By name, so an icon never moves just because it went quiet.

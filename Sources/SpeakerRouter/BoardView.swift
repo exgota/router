@@ -6,6 +6,7 @@ struct BoardView: View {
     /// What the volume drawer controls.
     enum VolumeTarget: Hashable {
         case app(BoardApp.ID)
+        case tab(BrowserTab.ID)
         case speaker(Speaker.ID)
     }
 
@@ -21,6 +22,9 @@ struct BoardView: View {
 
     let board: RoutingBoard
     var openPermissionSettings: () -> Void = {}
+    var setUpBrowser: (BoardApp.ID) -> Void = { _ in }
+    var openMicrophoneSettings: () -> Void = {}
+    var heightChanged: (CGFloat) -> Void = { _ in }
     var close: () -> Void = {}
 
     @State private var chipWidth: CGFloat = 101
@@ -41,12 +45,12 @@ struct BoardView: View {
 
     var body: some View {
         let rows = rows
-        let layout = BoardLayout(rows: rows, chipWidth: chipWidth, openRow: openRow(in: rows),
-                                 showsPermission: showsPermission)
+        let layout = BoardLayout(rows: rows, resting: board.rows(), chipWidth: chipWidth, drawer: drawer, showsPermission: showsPermission)
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 ForEach(rows) { row in
-                    SpeakerRow(row: row, isTarget: isTarget(row), isFirst: row.id == rows.first?.id) {
+                    SpeakerRow(row: row, iconLines: layout.rows.first { $0.id == row.id }?.iconLines ?? 1,
+                               isTarget: isTarget(row), isFirst: row.id == rows.first?.id) {
                         volumeDrawer(in: row)
                     }
                 }
@@ -58,12 +62,13 @@ struct BoardView: View {
                 RoundedRectangle(cornerRadius: Style.corner, style: .continuous).strokeBorder(Style.edge, lineWidth: 1)
             }
 
-            ForEach(items(in: rows), id: \.self) { item in
-                tile(item, frame: layout.items[item] ?? .zero, isDimmed: isDimmed(item))
+            ForEach(items(in: layout), id: \.self) { item in
+                tile(item, layout, isInRow: rows.contains { $0.items.contains(item) })
             }
         }
         .frame(width: BoardLayout.width, height: layout.height, alignment: .topLeading)
         .animation(motion, value: layout.height)
+        .onChange(of: layout.height, initial: true) { heightChanged(layout.height) }
         .contentShape(.rect)
         .coordinateSpace(.named("board"))
         .gesture(gesture(layout))
@@ -84,39 +89,54 @@ struct BoardView: View {
 
     // MARK: - Icons
 
-    private func items(in rows: [BoardRow]) -> [BoardItem] {
-        rows.flatMap { row in
-            (row.hasEverythingElse ? [BoardItem.everythingElse] : []) + row.apps.map { .app($0.id) }
-        }.sorted { key($0) < key($1) }
+    /// With a tab that is on its way back into a closed browser.
+    private func items(in layout: BoardLayout) -> [BoardItem] {
+        Set(layout.items.keys).union([drag?.item, landing].compactMap(\.self)).sorted { key($0) < key($1) }
     }
 
     private func key(_ item: BoardItem) -> String {
-        if case let .app(id) = item { id } else { "" }
+        switch item {
+        case .everythingElse: ""
+        case let .app(id), let .tab(id): id
+        }
     }
 
     private func isDimmed(_ item: BoardItem) -> Bool {
-        guard case let .app(id) = item else { return false }
-        return board.apps.first { $0.id == id }?.isPlaying == false
+        switch item {
+        case .everythingElse: false
+        case let .app(id): board.apps.first { $0.id == id }?.isPlaying == false
+        case let .tab(id): board.tab(id)?.isPlaying == false
+        }
     }
 
-    private func tile(_ item: BoardItem, frame: CGRect, isDimmed: Bool) -> some View {
+    private func tile(_ item: BoardItem, _ layout: BoardLayout, isInRow: Bool) -> some View {
         let isHeld = drag?.item == item
+        let isDimmed = isDimmed(item)
+        // A tab whose browser is closed goes into the browser's icon.
+        let isInside = layout.items[item] == nil && !isHeld
+        let frame = layout.items[item] ?? browserFrame(of: item, layout)
         let center = isHeld ? drag!.center : CGPoint(x: frame.midX, y: frame.midY)
         return Group {
             switch item {
             case .everythingElse:
                 EverythingElseChip(isTarget: drag?.target == .everythingElse, isHeld: isHeld)
             case let .app(id):
-                AppIcon(id: id).opacity(isDimmed && !isHeld ? 0.5 : 1)
+                AppIcon(id: id)
+                    .opacity(isDimmed && !isHeld ? 0.5 : 1)
+                    .overlay(alignment: .bottomTrailing) { TabCount(count: board.tabsInside(id).count) }
+            case let .tab(id):
+                TabIcon(tab: board.tab(id), showsBrowser: isInRow || isHeld)
+                    .opacity(isDimmed && !isHeld ? 0.5 : 1)
             }
         }
+        .opacity(isInside ? 0 : 1)
         .overlay {
             if selection == item {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Style.accent, lineWidth: 2)
                     .padding(-2)
             }
         }
-        .scaleEffect(isHeld ? 1.12 : pressed == item ? 0.97 : 1)
+        .scaleEffect(isInside ? 0.4 : isHeld ? 1.12 : pressed == item ? 0.97 : 1)
         .rotationEffect(.degrees(isHeld && !reducesMotion ? drag!.tilt : 0))
         .shadow(color: .black.opacity(isHeld ? 0.5 : 0), radius: isHeld ? 7 : 0, y: isHeld ? 6 : 0)
         .offset(y: hovered == item && drag == nil && pressed == nil && !reducesMotion ? -1.5 : 0)
@@ -152,21 +172,34 @@ struct BoardView: View {
     }
 
     private func name(of item: BoardItem) -> String {
-        guard case let .app(id) = item else { return EverythingElseChip.title }
-        return board.apps.first { $0.id == id }?.name ?? id
+        switch item {
+        case .everythingElse: EverythingElseChip.title
+        case let .app(id): board.apps.first { $0.id == id }?.name ?? id
+        case let .tab(id): board.tab(id)?.title ?? ""
+        }
     }
 
     private func describe(_ item: BoardItem) -> String {
         guard let row = board.rows().first(where: { contains(item, in: $0) }) else { return "" }
-        guard case let .app(id) = item else { return "on \(row.speaker.name)" }
-        return "on \(row.speaker.name), volume \(Int((board.volume(of: id) * 100).rounded())) percent"
+        switch item {
+        case .everythingElse: return "on \(row.speaker.name)"
+        case let .tab(id) where !row.items.contains(item):
+            return "with \(name(of: .app(board.tab(id)?.browser ?? ""))) on \(row.speaker.name)"
+        case let .app(id), let .tab(id):
+            return "on \(row.speaker.name), volume \(Int((board.volume(of: id) * 100).rounded())) percent"
+        }
     }
 
+    /// A tab that was not pulled out counts as being where its browser is.
     private func contains(_ item: BoardItem, in row: BoardRow) -> Bool {
-        switch item {
-        case .everythingElse: row.hasEverythingElse
-        case let .app(id): row.apps.contains { $0.id == id }
-        }
+        if row.items.contains(item) { return true }
+        guard case let .tab(id) = item, let tab = board.tab(id), board.separateSpeaker(of: tab) == nil else { return false }
+        return row.items.contains(.app(tab.browser))
+    }
+
+    private func browserFrame(of item: BoardItem, _ layout: BoardLayout) -> CGRect {
+        guard case let .tab(id) = item, let tab = board.tab(id) else { return .zero }
+        return layout.items[.app(tab.browser)] ?? .zero
     }
 
     // MARK: - Dragging
@@ -190,8 +223,10 @@ struct BoardView: View {
                       hypot(value.translation.width, value.translation.height) > 4 else { return }
                 pressed = nil
                 hovered = nil
+                // Picked up by its title, a tab's icon jumps under the pointer.
+                let isOnIcon = frame.insetBy(dx: -5, dy: -5).contains(value.startLocation)
                 drag = Drag(item: item,
-                            grip: CGSize(width: frame.midX - value.location.x, height: frame.midY - value.location.y),
+                            grip: isOnIcon ? CGSize(width: frame.midX - value.location.x, height: frame.midY - value.location.y) : .zero,
                             pointer: value.location)
                 track(value, layout)
             }
@@ -215,7 +250,7 @@ struct BoardView: View {
     }
 
     private func target(for drag: Drag, _ layout: BoardLayout) -> Placement? {
-        if drag.item != .everythingElse, let chip = layout.items[.everythingElse], chip.contains(drag.pointer) {
+        if board.canMove(drag.item, to: .everythingElse), let chip = layout.items[.everythingElse], chip.contains(drag.pointer) {
             return .everythingElse
         }
         guard let row = layout.row(at: drag.pointer), board.canMove(drag.item, to: .speaker(row)) else { return nil }
@@ -234,11 +269,10 @@ struct BoardView: View {
 
     private func tap(_ point: CGPoint, _ layout: BoardLayout) {
         if let item = layout.item(at: point) { return toggleVolume(for: item) }
-        guard let id = layout.row(at: point), let row = board.rows().first(where: { $0.id == id }),
-              row.isConnected, row.speaker.hasVolume,
-              point.y < (layout.rows.first { $0.id == id }?.frame.minY ?? 0) + BoardLayout.rowHeight
+        guard let head = layout.rows.first(where: { $0.head.contains(point) }),
+              let row = board.rows().first(where: { $0.id == head.id }), row.isConnected, row.speaker.hasVolume
         else { return }
-        toggleVolume(.speaker(id))
+        toggleVolume(.speaker(row.id))
     }
 
     // MARK: - Volume
@@ -246,6 +280,10 @@ struct BoardView: View {
     private func toggleVolume(for item: BoardItem) {
         switch item {
         case let .app(id): toggleVolume(.app(id))
+        case let .tab(id):
+            // Inside its browser a tab has the browser's volume, and that slider is already open.
+            guard let tab = board.tab(id), board.separateSpeaker(of: tab) != nil else { return }
+            toggleVolume(.tab(id))
         case .everythingElse:
             guard let row = board.rows().first(where: \.hasEverythingElse), row.speaker.hasVolume else { return }
             toggleVolume(.speaker(row.id))
@@ -257,20 +295,36 @@ struct BoardView: View {
         volume = volume == target ? nil : target
     }
 
-    private func openRow(in rows: [BoardRow]) -> Speaker.ID? {
+    /// The open drawer. It holds still during a drag, so nothing shifts under the pointer.
+    private var drawer: BoardLayout.Drawer? {
+        let rows = board.rows()
         switch volume {
-        case let .app(id): rows.first { $0.apps.contains { $0.id == id } }?.id
-        case let .speaker(id): rows.first { $0.id == id && $0.isConnected }?.id
-        case nil: nil
+        case let .app(id):
+            return rows.first { $0.items.contains(.app(id)) }.map {
+                .init(row: $0.id, tabs: board.tabsInside(id).map(\.id),
+                      offersSetup: board.browsers[id] == nil && BrowserSetup.supports(id))
+            }
+        case let .tab(id): return rows.first { $0.items.contains(.tab(id)) }.map { .init(row: $0.id) }
+        case let .speaker(id): return rows.first { $0.id == id && $0.isConnected }.map { .init(row: $0.id) }
+        case nil: return nil
         }
     }
 
     @ViewBuilder
     private func volumeDrawer(in row: BoardRow) -> some View {
-        if openRow(in: rows) == row.id {
+        if let drawer, drawer.row == row.id {
             switch volume {
             case let .app(id):
-                VolumeSlider(name: name(of: .app(id)), level: board.volume(of: id)) { board.setVolume($0, of: id) }
+                VStack(spacing: 0) {
+                    volumeSlider(name: name(of: .app(id)), of: id)
+                    ForEach(drawer.tabs, id: \.self) { tab in
+                        TabLine(title: name(of: .tab(tab)), stuck: board.stuckTabs[tab], openSettings: openMicrophoneSettings,
+                                isHeld: drag?.item == .tab(tab), isHovered: hovered == .tab(tab) && drag == nil)
+                    }
+                    if drawer.offersSetup { BrowserSetupLine(name: name(of: .app(id))) { setUpBrowser(id) } }
+                }
+            case let .tab(id):
+                volumeSlider(name: name(of: .tab(id)), of: id)
             case let .speaker(id):
                 VolumeSlider(name: "Speaker volume", level: speakerVolume) {
                     speakerVolume = $0
@@ -279,6 +333,10 @@ struct BoardView: View {
             case nil: EmptyView()
             }
         }
+    }
+
+    private func volumeSlider(name: String, of id: String) -> some View {
+        VolumeSlider(name: name, level: board.volume(of: id), loudest: RoutingBoard.loudest) { board.setVolume($0, of: id) }
     }
 
     // MARK: - Permission
@@ -306,7 +364,7 @@ struct BoardView: View {
     private func press(_ key: KeyPress) -> KeyPress.Result {
         let rows = board.rows()
         let order = rows.flatMap { row in
-            (row.hasEverythingElse ? [BoardItem.everythingElse] : []) + row.apps.map { BoardItem.app($0.id) }
+            row.items + (drawer?.row == row.id ? drawer?.tabs ?? [] : []).map { BoardItem.tab($0) }
         }
         switch key.key {
         case .escape:

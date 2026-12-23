@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Checks tabs on the MacBook with the real app and real, silent sound. A stand-in browser plays two
+test tones as two tabs and talks to the app like the Chrome extension does; check_extension covers
+Chrome itself. Uses the panel through accessibility, so the mouse stays free. Needs the same
+permissions as check_routes and takes about half a minute.
+"""
+import os
+import shutil
+import time
+
+from check_helpers import *
+
+BROWSER = "tone_browser"
+shutil.copy(CHECK, os.path.join(FOLDER, BROWSER))
+
+
+def act(*arguments, wait=0.9):
+    run("act", application.pid, *arguments)
+    time.sleep(wait)
+
+
+def browser_sends(speaker):
+    return sent(browser, speaker)
+
+
+with QuietMac():
+    browser = start(os.path.join(FOLDER, BROWSER), "browser", 100)
+    time.sleep(0.8)
+    application = open_application(BROWSER)
+    act(BROWSER, "press")
+    wait_for(application, "low tab")
+    expect("before: nothing on BlackHole", heard(), None, None)
+
+    act("low tab", "Play on " + NAMES[LOOPBACK])
+    expect("pull the low tab onto BlackHole: only it arrives", heard(), -12, None)
+    expect_true("its icon is on that row", row_of(application, "low tab") == NAMES[LOOPBACK])
+    expect("the high tab still plays on the Mac", browser_sends(BUILT_IN), None, -12)
+
+    act(BROWSER + " volume", "decrement", 10)
+    expect("turn the browser down: the pulled tab stays loud", heard(), -12, None)
+    level = sent(application, BUILT_IN)
+    expect_true("and only the high tab gets quieter", -34 < level[1] < -26 and level[0] < -70, "low %.1f  high %.1f" % level)
+    act(BROWSER + " volume", "increment", 10, wait=0.3)
+
+    act("low tab", "press", wait=0.4)
+    act("low tab volume", "decrement", 10)
+    level = heard()
+    expect_true("the pulled tab has its own volume", -34 < level[0] < -26, "low %.1f" % level[0])
+    act("low tab volume", "increment", 10, wait=0.3)
+
+    act("low tab volume", "increment", 20)
+    expect("boost the pulled tab to 200: 10 dB more", heard(), -2, None)
+    expect("the high tab on the Mac does not change", browser_sends(BUILT_IN), None, -12)
+    act(BROWSER, "press", wait=0.4)
+    act("high tab", "Play on " + NAMES[LOOPBACK], wait=1.2)
+    expect("a second tab beside it keeps its own volume", heard(), -2, -12)
+    act("high tab", "Play on " + NAMES[BUILT_IN])
+    expect("put that one back", heard(), -2, None)
+
+    stop(application)
+    time.sleep(1)
+    expect("quit the app: the tab is back on the Mac", heard(), None, None)
+    application = open_application(BROWSER)
+    time.sleep(1.2)
+    expect("open it again: the tab goes there by itself, boosted", heard(), -2, None)
+    act("low tab", "press", wait=0.4)
+    act("low tab volume", "decrement", 20)
+    expect("back to 100", heard(), -12, None)
+
+    act("low tab", "Play on " + NAMES[BUILT_IN])
+    expect("put it on the browser's row: it is back inside", heard(), None, None)
+
+    act(BROWSER, "Play on " + NAMES[LOOPBACK])
+    expect("move the browser: both tabs go along", heard(), -12, -12)
+    act(BROWSER, "press", wait=0.4)
+    act(BROWSER + " volume", "increment", 20)
+    level = heard()
+    expect_true("boost the browser: both tabs louder, held below 0", -6 < level[0] < 0 and -6 < level[1] < 0, "low %.1f  high %.1f" % level)
+    act(BROWSER + " volume", "decrement", 20, wait=0.3)
+    act("low tab", "Play on " + NAMES[BUILT_IN], wait=1.2)
+    expect("leave one tab behind on the Mac: only the other moves", heard(), None, -12)
+    expect("and it plays on the Mac", browser_sends(BUILT_IN), -12, None)
+
+os.remove(os.path.join(FOLDER, BROWSER))
+finish()

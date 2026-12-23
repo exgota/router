@@ -8,138 +8,48 @@ every speaker is muted or virtual, and nothing here unmutes one. Takes about a m
 Needs Accessibility, Microphone (to read the loopback) and System Audio Recording for whatever runs
 it. Run it from the folder that scripts/copy_to_macbook fills.
 """
-import json
 import os
 import shutil
-import signal
 import subprocess
-import sys
 import time
 
-FOLDER = os.getcwd()
-CHECK = os.path.join(FOLDER, "audio_route_check")
-APPLICATION = os.path.join(FOLDER, "Speaker Router.app/Contents/MacOS/SpeakerRouter")
-SETTINGS = "com.exgota.speaker-router"
-LOOPBACK = "BlackHole2ch_UID"
-BUILT_IN = "BuiltInSpeakerDevice"
-LOW, HIGH = 440, 880
-results = []
-children = []
+from check_helpers import *
 
-
-def run(*arguments):
-    done = subprocess.run([CHECK, *map(str, arguments)], capture_output=True, text=True, timeout=30)
-    if done.returncode:
-        raise RuntimeError("%s: %s" % (" ".join(map(str, arguments)), done.stderr.strip()))
-    return done.stdout
-
-
-def start(path, *arguments):
-    child = subprocess.Popen([path, *map(str, arguments)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    children.append(child)
-    return child
-
-
-def tone(name, hertz):
-    return start(os.path.join(FOLDER, name), "tone", hertz, 100)
-
-
-def heard():
-    """What the loopback received, in dB. The tones play at -12; silence is about -120."""
-    levels = json.loads(run("loopback", LOOPBACK, 0.8, LOW, HIGH))
-    return levels[str(LOW)], levels[str(HIGH)]
-
-
-def sent(application, speaker):
-    levels = json.loads(run("output", application.pid, speaker, 0.8, LOW, HIGH))
-    return levels[str(LOW)], levels[str(HIGH)]
-
-
-def expect(what, actual, low, high):
-    """low and high are the expected levels, or None for silence."""
-    def matches(level, expected):
-        return level < -70 if expected is None else abs(level - expected) < 2
-    passed = matches(actual[0], low) and matches(actual[1], high)
-    results.append(passed)
-    print("%s  %-58s low %6.1f  high %6.1f" % ("PASS" if passed else "FAIL", what, *actual), flush=True)
-
-
-def expect_true(what, passed, detail=""):
-    results.append(bool(passed))
-    print("%s  %-58s %s" % ("PASS" if passed else "FAIL", what, detail), flush=True)
-
-
-def speakers():
-    return [line.split("\t") for line in run("speakers").splitlines()]
-
-
-def default_speaker():
-    return next(uid for uid, _, marks in speakers() if "default" in marks)
-
-
-def open_application():
-    application = start(APPLICATION, "--open")
-    for _ in range(40):
-        time.sleep(0.15)
-        if "tone_low" in run("panel", application.pid):
-            time.sleep(0.4)
-            return application
-    raise RuntimeError("the panel never showed the test tones:\n" + run("panel", application.pid))
-
-
-def row_of(application, name):
-    """Which speaker's row an icon is on, by height."""
-    rows = [line.split("\t") for line in run("panel", application.pid).splitlines()]
-    def middle(row):
-        return int(row[3].split(" ")[0].split(",")[1])
-    icon = next(middle(row) for row in rows if row[1] == name)
-    named = [row for row in rows if row[1] in names.values()]
-    return min(named, key=lambda row: abs(middle(row) - icon))[1]
-
-
-def stop(child):
-    child.terminate()
-    child.wait(5)
-
-
-if any("AUDIBLE" in marks for _, _, marks in speakers()):
-    sys.exit("a speaker is not muted, so nothing is tested")
-TEST_SPEAKER = "speaker-router-test-1"
-names = {LOOPBACK: "BlackHole 2ch", BUILT_IN: "MacBook Neo", TEST_SPEAKER: "Test Speaker"}
-original_default = default_speaker()
-saved_settings = subprocess.run(["defaults", "export", SETTINGS, "-"], capture_output=True).stdout
-subprocess.run(["defaults", "delete", SETTINGS], capture_output=True)
 for name in ("tone_low", "tone_high"):
     shutil.copy(CHECK, os.path.join(FOLDER, name))
 
-try:
+with QuietMac():
     low, high = tone("tone_low", LOW), tone("tone_high", HIGH)
     time.sleep(1)
     expect("before: nothing on BlackHole", heard(), None, None)
 
-    application = open_application()
-    run("drag", application.pid, "tone_low", names[LOOPBACK])
+    application = open_application("tone_low")
+    run("drag", application.pid, "tone_low", NAMES[LOOPBACK])
     time.sleep(0.7)
     expect("drag low onto BlackHole: only low arrives there", heard(), -12, None)
-    expect_true("its icon is on that row", row_of(application, "tone_low") == names[LOOPBACK])
+    expect_true("its icon is on that row", row_of(application, "tone_low") == NAMES[LOOPBACK])
 
     run("click", application.pid, "tone_low")
     time.sleep(0.4)
-    run("click", application.pid, "tone_low volume", 0.5)
+    run("click", application.pid, "tone_low volume", 0.25)
     time.sleep(0.5)
     level = heard()
     expect_true("its volume slider turns it down", -34 < level[0] < -26, "low %.1f" % level[0])
     run("click", application.pid, "tone_low volume", 0.99)
-    time.sleep(0.3)
+    time.sleep(0.5)
+    expect("and at the far right boosts it by 10 dB", heard(), -2, None)
+    run("click", application.pid, "tone_low volume", 0.5)
+    time.sleep(0.5)
+    expect("the middle is the sound as it is", heard(), -12, None)
     run("click", application.pid, "tone_low")
     time.sleep(0.4)
 
-    run("drag", application.pid, "Everything else", names[LOOPBACK])
+    run("drag", application.pid, "Everything else", NAMES[LOOPBACK])
     time.sleep(1)
     expect_true("drag Everything else: the Mac's output changes", default_speaker() == LOOPBACK, default_speaker())
     expect("both arrive on BlackHole now", heard(), -12, -12)
 
-    run("drag", application.pid, "tone_low", names[BUILT_IN])
+    run("drag", application.pid, "tone_low", NAMES[BUILT_IN])
     time.sleep(0.7)
     expect("drag low onto the Mac: it is gone from BlackHole", heard(), None, -12)
     expect("and it plays on the Mac instead", sent(application, BUILT_IN), -12, None)
@@ -148,7 +58,7 @@ try:
     time.sleep(0.7)
     expect("quit: everything plays natively again", heard(), -12, -12)
 
-    application = open_application()
+    application = open_application("tone_low")
     time.sleep(0.5)
     expect("open again: low is back on the Mac by itself", heard(), None, -12)
 
@@ -158,15 +68,15 @@ try:
     time.sleep(1.5)
     expect("restart the low app: it goes to its speaker by itself", heard(), None, -12)
 
-    test_speaker = start(CHECK, "test_speaker", TEST_SPEAKER, names[TEST_SPEAKER], 9)
+    test_speaker = start(CHECK, "test_speaker", TEST_SPEAKER, NAMES[TEST_SPEAKER], 9)
     time.sleep(1.5)
-    run("drag", application.pid, "tone_low", names[TEST_SPEAKER])
+    run("drag", application.pid, "tone_low", NAMES[TEST_SPEAKER])
     time.sleep(0.7)
-    expect_true("a new speaker appears and takes low", row_of(application, "tone_low") == names[TEST_SPEAKER])
+    expect_true("a new speaker appears and takes low", row_of(application, "tone_low") == NAMES[TEST_SPEAKER])
     expect("low plays through the test speaker", heard(), -12, -12)
     test_speaker.wait(15)
     time.sleep(1.2)
-    expect_true("unplug it: low moves to Everything else", row_of(application, "tone_low") == names[LOOPBACK])
+    expect_true("unplug it: low moves to Everything else", row_of(application, "tone_low") == NAMES[LOOPBACK])
     expect("and stays audible there", heard(), -12, -12)
 
     seconds = lambda: float(sum(x * float(p) for x, p in zip((60, 1), subprocess.run(
@@ -174,18 +84,7 @@ try:
     before = seconds()
     time.sleep(4)
     print("      processor use with the panel open: %.1f%%" % ((seconds() - before) / 4 * 100))
-finally:
-    for child in children:
-        if child.poll() is None:
-            child.send_signal(signal.SIGTERM)
-    time.sleep(0.5)
-    if default_speaker() != original_default:
-        run("default", original_default)
-    subprocess.run(["defaults", "delete", SETTINGS], capture_output=True)
-    if saved_settings.strip():
-        subprocess.run(["defaults", "import", SETTINGS, "-"], input=saved_settings)
-    for name in ("tone_low", "tone_high"):
-        os.remove(os.path.join(FOLDER, name))
 
-print("%d of %d passed, default speaker is %s" % (sum(results), len(results), default_speaker()))
-sys.exit(0 if all(results) else 1)
+for name in ("tone_low", "tone_high"):
+    os.remove(os.path.join(FOLDER, name))
+finish()

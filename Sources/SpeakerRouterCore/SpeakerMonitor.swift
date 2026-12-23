@@ -7,6 +7,8 @@ enum SpeakerMonitor {
     struct Device {
         let output: ProcessTap.Output
         let speaker: Speaker
+        /// What macOS and browsers call it.
+        let fullName: String
     }
 
     /// Every device macOS itself would offer as an output, without this app's own aggregates.
@@ -38,7 +40,7 @@ enum SpeakerMonitor {
             symbol: symbol(name: name, transport: transport, dataSource: dataSource),
             hasVolume: id.isSettable(virtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
         )
-        return Device(output: .init(uid: uid, id: id), speaker: speaker)
+        return Device(output: .init(uid: uid, id: id), speaker: speaker, fullName: name)
     }
 
     /// "Mac mini Speakers" is the Mac mini and "External Headphones" are the headphones.

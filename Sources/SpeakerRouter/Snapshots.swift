@@ -26,14 +26,36 @@ enum Snapshots {
                                                  target: .everythingElse, tilt: 3)), "4_onto_everything_else", folder)
         board.setVolume(0.6, of: "us.zoom.xos")
         save(BoardView(board: board, volume: .app("us.zoom.xos")), "5_volume", folder)
+        board.setVolume(1.5, of: "us.zoom.xos")
+        save(BoardView(board: board, volume: .app("us.zoom.xos")), "15_boosted", folder)
         backend.setConnected(false, speaker: "headphones")
         save(BoardView(board: board), "6_unplugged", folder)
         board.update(permission: .denied)
         save(BoardView(board: board), "7_permission", folder)
-        withExtendedLifetime((firstBackend, backend)) {}
+
+        let browser = RoutingBoard()
+        let browserBackend = DemoBackend(board: browser)
+        let tabs = DemoBackend.tabs.map(\.id)
+        browser.move(.app("us.zoom.xos"), to: .speaker("headphones"))
+        browser.move(.app("com.hnc.Discord"), to: .speaker("headphones"))
+        save(BoardView(board: browser, volume: .app("com.google.Chrome")), "8_tabs", folder)
+        save(BoardView(board: browser, volume: .app("com.google.Chrome"),
+                       drag: .init(item: .tab(tabs[1]), grip: .zero, pointer: CGPoint(x: 215, y: 238),
+                                   target: .speaker("mini"), tilt: 5)), "9_dragging_a_tab", folder)
+        browser.move(.tab(tabs[1]), to: .speaker("mini"))
+        browser.tabIsStuck(tabs[2], .page)
+        save(BoardView(board: browser, volume: .app("com.google.Chrome")), "10_tab_pulled_out", folder)
+        browser.tabIsStuck(tabs[0], .microphone)
+        save(BoardView(board: browser, volume: .app("com.google.Chrome")), "13_needs_microphone", folder)
+        browser.update(tabs: DemoBackend.tabs + [DemoBackend.blackIconTab, DemoBackend.plainTab], of: "com.google.Chrome")
+        save(BoardView(board: browser, volume: .app("com.google.Chrome")), "14_other_icons", folder)
+        browser.update(tabs: nil, of: "com.google.Chrome")
+        save(BoardView(board: browser, volume: .app("com.google.Chrome")), "11_no_extension_yet", folder)
+        save(BrowserSetupView(board: browser, browser: "com.google.Chrome") {}, "12_setup", folder)
+        withExtendedLifetime((firstBackend, backend, browserBackend)) {}
     }
 
-    private static func save(_ view: BoardView, _ name: String, _ folder: URL) {
+    private static func save(_ view: some View, _ name: String, _ folder: URL) {
         let renderer = ImageRenderer(content: view.padding(24).background(Color(white: 0.04)))
         renderer.scale = 2
         // The renderer hands back an HDR image, which looks washed out wherever its profile is ignored.

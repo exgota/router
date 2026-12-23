@@ -9,6 +9,7 @@ application="build/Speaker Router.app"
 mkdir -p "$application/Contents/MacOS" "$application/Contents/Resources"
 cp .build/release/SpeakerRouter "$application/Contents/MacOS/"
 cp Resources/Info.plist "$application/Contents/"
+rsync -a "Resources/Chrome Extension" "Resources/Demo Icons" "$application/Contents/Resources/"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$application/Contents/Resources/"
 identity=$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ { print $2; exit }')
 codesign --force --sign "${identity:--}" "$application"

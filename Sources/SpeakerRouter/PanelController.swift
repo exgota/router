@@ -23,6 +23,8 @@ final class PanelController: NSObject {
     private let menu: NSMenu
     private var panel: Panel?
     private var monitors: [Any] = []
+    private var boardHeight: CGFloat = 0
+    private var setupWindow: BrowserSetupWindow?
 
     init(board: RoutingBoard, menu: NSMenu, onVisibilityChange: @escaping (Bool) -> Void) {
         self.board = board
@@ -54,7 +56,13 @@ final class PanelController: NSObject {
         let view = BoardView(board: board, openPermissionSettings: { [weak self] in
             self?.hide()
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
-        }, close: { [weak self] in self?.hide() })
+        }, setUpBrowser: { [weak self] in
+            self?.hide()
+            self?.setUp($0)
+        }, openMicrophoneSettings: { [weak self] in
+            self?.hide()
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+        }, heightChanged: { [weak self] in self?.boardHeight = $0 }, close: { [weak self] in self?.hide() })
         let content = view
             .shadow(color: .black.opacity(0.38), radius: 16, y: 8)
             .padding(.horizontal, Self.margin)
@@ -62,10 +70,9 @@ final class PanelController: NSObject {
 
         let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = (window.screen ?? NSScreen.main)!.visibleFrame
-        // Tall enough for every row, an open volume drawer and the permission line. The empty part
-        // is transparent.
-        let height = CGFloat(board.memory.speakers.count) * BoardLayout.rowHeight
-            + BoardLayout.volumeHeight + BoardLayout.permissionHeight + Self.margin
+        // As tall as the screen allows, because rows and drawers come and go. The empty part is
+        // transparent.
+        let height = anchor.minY - 6 - screen.minY
         let width = BoardLayout.width + 2 * Self.margin
         let x = min(max(anchor.midX - BoardLayout.width / 2, screen.minX + 8), screen.maxX - BoardLayout.width - 8)
         let frame = NSRect(x: x - Self.margin, y: anchor.minY - 6 - height, width: width, height: height)
@@ -114,8 +121,13 @@ final class PanelController: NSObject {
         }) { monitors.append(inside) }
     }
 
-    private var boardHeight: CGFloat {
-        CGFloat(board.rows().count) * BoardLayout.rowHeight + BoardLayout.volumeHeight
-            + (board.permission == .granted ? 0 : BoardLayout.permissionHeight)
+    private func setUp(_ browser: BoardApp.ID) {
+        do {
+            try BrowserSetup.install(for: browser)
+            setupWindow?.close()
+            setupWindow = BrowserSetupWindow(board: board, browser: browser)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 }

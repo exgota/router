@@ -29,6 +29,8 @@ final class ProcessTap: @unchecked Sendable {
     /// Gain ramped towards `_volume` per frame to avoid clicks. Real-time thread only.
     private nonisolated(unsafe) var _currentGain: Float
     private nonisolated(unsafe) var _rampCoefficient: Float = 0
+    /// Set before the IO starts, then real-time thread only.
+    private nonisolated(unsafe) var _limiter: PeakLimiter?
 
     var tapID = AudioObjectID.unknown
     var aggregateID = AudioObjectID.unknown
@@ -40,6 +42,8 @@ final class ProcessTap: @unchecked Sendable {
 
     let processObjectIDs: [AudioObjectID]
     let output: Output
+    /// The speaker to take the sound from, for a browser with a tab somewhere else. Nil takes it all.
+    let source: String?
     @MainActor var isSuspended = false
     @MainActor var isHeld = false
     @MainActor var onOutputResumed: (@MainActor @Sendable () -> Void)?
@@ -48,10 +52,11 @@ final class ProcessTap: @unchecked Sendable {
 
     var volume: Float {
         get { _volume }
-        set { _volume = max(0, min(1, newValue)) }
+        set { _volume = max(0, min(RoutingBoard.loudest, newValue)) }
     }
 
-    init(processObjectIDs: [AudioObjectID], output: Output, volume: Float) {
+    init(processObjectIDs: [AudioObjectID], source: String?, output: Output, volume: Float) {
+        self.source = source
         self.processObjectIDs = processObjectIDs
         self.output = output
         _volume = volume
@@ -68,7 +73,11 @@ final class ProcessTap: @unchecked Sendable {
     func activate() throws {
         guard !aggregateID.isValid else { return }
 
-        let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
+        let description = if let source {
+            CATapDescription(processes: processObjectIDs, deviceUID: source, stream: 0)
+        } else {
+            CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
+        }
         description.uuid = UUID()
         description.muteBehavior = .mutedWhenTapped
         description.isPrivate = true
@@ -164,6 +173,7 @@ final class ProcessTap: @unchecked Sendable {
               format.mSampleRate > 0
         else { return false }
         _rampCoefficient = 1 - exp(-1 / (Float(format.mSampleRate) * 0.030))
+        _limiter = PeakLimiter(sampleRate: format.mSampleRate)
         return true
     }
 
@@ -192,6 +202,7 @@ final class ProcessTap: @unchecked Sendable {
     deinit {
         idleTask?.cancel()
         Self.destroy(aggregateID: aggregateID, tapID: tapID, procID: procID)
+        _limiter?.deallocate()
     }
 
     private static func destroy(aggregateID: AudioObjectID, tapID: AudioObjectID, procID: AudioDeviceIOProcID?) {
@@ -221,15 +232,18 @@ final class ProcessTap: @unchecked Sendable {
                 memset(outData, 0, Int(outBuffer.mDataByteSize))
                 continue
             }
+            let samples = outData.assumingMemoryBound(to: Float.self)
+            let layout = TapMix.Layout(channels: Int(outBuffer.mNumberChannels),
+                                       count: Int(outBuffer.mDataByteSize) / MemoryLayout<Float>.size)
             _currentGain = TapMix.mix(
                 input: inData.assumingMemoryBound(to: Float.self),
                 inputLayout: TapMix.Layout(channels: Int(tapped.mNumberChannels),
                                            count: Int(tapped.mDataByteSize) / MemoryLayout<Float>.size),
-                output: outData.assumingMemoryBound(to: Float.self),
-                outputLayout: TapMix.Layout(channels: Int(outBuffer.mNumberChannels),
-                                            count: Int(outBuffer.mDataByteSize) / MemoryLayout<Float>.size),
+                output: samples,
+                outputLayout: layout,
                 gain: gain
             )
+            _limiter?.process(samples, channels: layout.channels, count: layout.count)
         }
     }
 }

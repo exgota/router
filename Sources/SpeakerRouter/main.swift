@@ -38,6 +38,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             }
             router = CoreAudioRouter(board: board)
             router?.start()
+            BrowserSetup.refresh()
         }
         panel = PanelController(board: board, menu: makeMenu()) { [weak self] in self?.router?.isWatched = $0 }
         if arguments.contains("--open") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.panel?.show() } }
@@ -69,6 +70,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 }
 
+if BrowserRelay.isWanted(CommandLine.arguments) { BrowserRelay.run() }
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
 let delegate = ApplicationDelegate()

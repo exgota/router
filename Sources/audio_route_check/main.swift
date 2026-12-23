@@ -12,11 +12,15 @@ import Foundation
 //   audio_route_check tone HERTZ SECONDS [SPEAKER_UID]
 //   audio_route_check loopback SPEAKER_UID SECONDS HERTZ...   what a loopback device received
 //   audio_route_check output PID SPEAKER_UID SECONDS HERTZ... what one process sends to a speaker
+//   audio_route_check browser SECONDS                 a stand-in browser: "low tab" plays 440 Hz and
+//                                                     "high tab" 880, and the app can move each
 //   audio_route_check permissions
 //   audio_route_check test_speaker UID NAME SECONDS   a speaker that is unplugged after SECONDS
 //   audio_route_check panel PID                       everything on the open panel
 //   audio_route_check drag PID FROM TO                drags one thing on the panel onto another
 //   audio_route_check click PID NAME [FRACTION]       clicks it, or that far along its width
+//   audio_route_check act PID NAME ACTION [TIMES]     press, increment, decrement, or one of its own
+//                                                     actions such as "Play on Headphones". No mouse.
 //
 // Levels are in dB, where 0 is a full-scale tone. The test tones play at -12.
 
@@ -134,6 +138,25 @@ func place(_ pid: pid_t, _ name: String) -> CGRect {
     panelElements(pid).first { $0.name == name && $0.frame.width > 0 }?.frame ?? { fail("no \"\(name)\" on the panel") }()
 }
 
+func act(_ pid: pid_t, _ name: String, _ action: String, times: Int) {
+    func find(_ element: AXUIElement, _ depth: Int) -> AXUIElement? {
+        if attribute(element, kAXDescriptionAttribute, as: String.self) == name { return element }
+        guard depth < 14 else { return nil }
+        for child in attribute(element, kAXChildrenAttribute, as: [AXUIElement].self) ?? [] {
+            if let found = find(child, depth + 1) { return found }
+        }
+        return nil
+    }
+    let windows = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute, as: [AXUIElement].self) ?? []
+    guard let element = windows.lazy.compactMap({ find($0, 0) }).first else { fail("no \"\(name)\" on the panel") }
+    var names: CFArray?
+    AXUIElementCopyActionNames(element, &names)
+    let standard = ["press": kAXPressAction, "increment": kAXIncrementAction, "decrement": kAXDecrementAction]
+    guard let match = (names as? [String])?.first(where: { $0 == standard[action] || $0.hasPrefix("Name:\(action)\n") })
+    else { fail("\"\(name)\" has no \(action): \(names as? [String] ?? [])") }
+    for _ in 0 ..< times { check(OSStatus(AXUIElementPerformAction(element, match as CFString).rawValue), action) }
+}
+
 func mouse(_ type: CGEventType, _ point: CGPoint) {
     CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
 }
@@ -176,13 +199,12 @@ final class Tone {
     }
 }
 
-func play(hertz: Double, seconds: Double, on uid: String?) {
+func startTone(_ tone: Tone, on uid: String?) -> AudioQueueRef {
     // Nothing here may ever be heard, so every speaker has to be muted or virtual first. A muted
     // tone can still be moved to any of them.
     for id in outputs() where !isSilent(id) {
         fail("\(text(id, kAudioObjectPropertyName)) is not muted, so no tone is played")
     }
-    let tone = Tone(hertz: hertz)
     var format = AudioStreamBasicDescription(
         mSampleRate: 48000, mFormatID: kAudioFormatLinearPCM,
         mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
@@ -205,8 +227,86 @@ func play(hertz: Double, seconds: Double, on uid: String?) {
         AudioQueueEnqueueBuffer(queue!, buffer!, 0, nil)
     }
     check(AudioQueueStart(queue!, nil), "play")
+    return queue!
+}
+
+func play(hertz: Double, seconds: Double, on uid: String?) {
+    let tone = Tone(hertz: hertz)
+    let queue = startTone(tone, on: uid)
     Thread.sleep(forTimeInterval: seconds)
-    withExtendedLifetime(tone) { _ = AudioQueueStop(queue!, true) }
+    withExtendedLifetime(tone) { _ = AudioQueueStop(queue, true) }
+}
+
+// MARK: - A stand-in browser
+
+/// Speaks to the app like the relay and the extension do together, with one process playing every
+/// tab, like Chrome. So everything but Chrome itself is tested, and Chrome needs no permissions.
+final class StandInBrowser {
+    private struct Tab {
+        let id: String, title: String, tone: Tone
+        var queue: AudioQueueRef
+        var sound: [String: Any] = [:]
+    }
+
+    private var tabs = [("s:1", "low tab", 440.0), ("s:2", "high tab", 880.0)].map { id, title, hertz in
+        let tone = Tone(hertz: hertz)
+        return Tab(id: id, title: title, tone: tone, queue: startTone(tone, on: nil))
+    }
+
+    func run() -> Never {
+        while true {
+            if let socket = connect() {
+                send(["browser": "exe:" + Bundle.main.executablePath!], to: socket)
+                send(["tabs": tabs.map { ["id": $0.id, "title": $0.title, "site": "", "icon": "", "isPlaying": true] }], to: socket)
+                while let message = receive(from: socket) { obey(message["sounds"] as? [String: [String: Any]] ?? [:]) }
+                close(socket)
+                obey([:])
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+    }
+
+    private func obey(_ sounds: [String: [String: Any]]) {
+        for index in tabs.indices {
+            let (before, after) = (tabs[index].sound, sounds[tabs[index].id] ?? [:])
+            tabs[index].sound = after
+            if before["speaker"] as? String != after["speaker"] as? String {
+                AudioQueueDispose(tabs[index].queue, true)
+                let uid = outputs().first { text($0, kAudioObjectPropertyName) == after["speaker"] as? String }
+                    .map { text($0, kAudioDevicePropertyDeviceUID) }
+                tabs[index].queue = startTone(tabs[index].tone, on: uid)
+            }
+            AudioQueueSetParameter(tabs[index].queue, kAudioQueueParam_Volume, (after["gain"] as? NSNumber)?.floatValue ?? 1)
+        }
+    }
+
+    private func connect() -> Int32? {
+        let socket = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let path = URL.applicationSupportDirectory.appending(path: "Speaker Router/browser.socket").path
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
+        let status = withUnsafePointer(to: address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        if status == 0 { return socket }
+        close(socket)
+        return nil
+    }
+
+    private func send(_ message: [String: Any], to socket: Int32) {
+        let body = try! JSONSerialization.data(withJSONObject: message)
+        let data = withUnsafeBytes(of: UInt32(body.count)) { Data($0) } + body
+        _ = data.withUnsafeBytes { write(socket, $0.baseAddress!, data.count) }
+    }
+
+    private func receive(from socket: Int32) -> [String: Any]? {
+        var length: UInt32 = 0
+        guard recv(socket, &length, 4, MSG_WAITALL) == 4 else { return nil }
+        var body = Data(count: Int(length))
+        guard body.withUnsafeMutableBytes({ recv(socket, $0.baseAddress!, Int(length), MSG_WAITALL) }) == Int(length) else { return nil }
+        return try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+    }
 }
 
 // MARK: - Measuring
@@ -327,6 +427,11 @@ case "playing":
     }
 case "tone":
     play(hertz: number(1), seconds: number(2), on: arguments.count > 3 ? arguments[3] : nil)
+case "browser":
+    signal(SIGPIPE, SIG_IGN)
+    DispatchQueue.main.asyncAfter(deadline: .now() + number(1)) { exit(0) }
+    Thread.detachNewThread { StandInBrowser().run() }
+    dispatchMain()
 case "loopback":
     let meter = Meter()
     meter.record(device(arguments[1]), seconds: number(2))
@@ -351,6 +456,8 @@ case "panel":
 case "drag":
     let (from, to) = (place(pid_t(number(1)), arguments[2]), place(pid_t(number(1)), arguments[3]))
     drag(from: CGPoint(x: from.midX, y: from.midY), to: CGPoint(x: to.midX - 20, y: to.midY))
+case "act":
+    act(pid_t(number(1)), arguments[2], arguments[3], times: arguments.count > 4 ? Int(number(4)) : 1)
 case "click":
     let target = place(pid_t(number(1)), arguments[2])
     let point = CGPoint(x: target.minX + target.width * (arguments.count > 3 ? number(3) : 0.5), y: target.midY)
