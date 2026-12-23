@@ -13,7 +13,7 @@ import time
 from check_helpers import *
 
 SECONDS = int(sys.argv[1]) if len(sys.argv) > 1 else 120
-# A second to notice, half a second between looks, and a moment to replace it.
+# The longest measured was 1.75, and a capture that is never replaced stays silent.
 LONGEST = 2.5
 APP, BROWSER = "tone_low", "tone_browser"
 for name in (APP, BROWSER):
