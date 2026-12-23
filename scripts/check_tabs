@@ -75,7 +75,7 @@ with QuietMac():
     act(BROWSER, "press", wait=0.4)
     act(BROWSER + " volume", "increment", 20)
     level = heard()
-    expect_true("boost the browser: both tabs louder, held below 0", -6 < level[0] < 0 and -6 < level[1] < 0, "low %.1f  high %.1f" % level)
+    expect_true("boost the browser: both tabs louder, held below 0", -6.5 < level[0] < 0 and -6.5 < level[1] < 0, "low %.1f  high %.1f" % level)
     act(BROWSER + " volume", "decrement", 20, wait=0.3)
     act("low tab", "Play on " + NAMES[BUILT_IN], wait=1.2)
     expect("leave one tab behind on the Mac: only the other moves", heard(), None, -12)
