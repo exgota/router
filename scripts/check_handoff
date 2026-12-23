@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Checks what is heard while one tab leaves a browser that was moved as a whole. That takes the app's
+tap away, and the extension has to have the other tabs on the browser's speaker by then. A stand-in
+browser plays two tones as two tabs and needs as long as Chrome to move one. A loopback device is the
+Mac's own output, so whatever leaks out there is measured. Needs the same as check_tabs and takes about
+half a minute.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+from check_helpers import *
+
+BROWSER = "tone_browser"
+shutil.copy(CHECK, os.path.join(FOLDER, BROWSER))
+
+
+def act(name, action, wait=0.4):
+    run("act", application.pid, name, action)
+    time.sleep(wait)
+
+
+def during(seconds, *arguments):
+    """For how long each tab was heard on the Mac's own output while something was done."""
+    meter = subprocess.Popen([CHECK, "audible", LOOPBACK, str(seconds), str(LOW), str(HIGH)], stdout=subprocess.PIPE, text=True)
+    time.sleep(0.6)
+    act(*arguments, wait=0)
+    levels = json.loads(meter.communicate()[0])
+    return levels[str(LOW)], levels[str(HIGH)]
+
+
+def open_both(*options):
+    """The browser on the MacBook, both tabs playing, and its list open."""
+    global browser, application
+    browser = start(os.path.join(FOLDER, BROWSER), "browser", 60, *options)
+    time.sleep(0.8)
+    application = open_application(BROWSER)
+    act(BROWSER, "Play on " + NAMES[BUILT_IN], wait=1.2)
+    act(BROWSER, "press")
+    wait_for(application, "low tab")
+
+
+def close_both():
+    stop(application)
+    browser.kill()
+    browser.wait()
+    subprocess.run(["defaults", "delete", SETTINGS], capture_output=True)
+    time.sleep(0.5)
+
+
+with QuietMac():
+    run("default", LOOPBACK)
+    open_both(0.6)
+    expect("the browser is moved: nothing on the Mac's own output", heard(), None, None)
+    low, high = during(3.5, "low tab", "Play on " + NAMES[LOOPBACK])
+    expect_true("one tab goes back there: the other is never heard there", high == 0, "%.2f s" % high)
+    expect_true("and the one that was moved is", low > 1, "%.2f s" % low)
+    expect("the other plays on the browser's speaker", sent(browser, BUILT_IN), None, -12)
+    low, high = during(3, "low tab", "Play on " + NAMES[BUILT_IN])
+    expect_true("put it back: the other is not heard there either", high == 0, "%.2f s" % high)
+    expect("nothing on the Mac's own output again", heard(), None, None)
+    close_both()
+
+    open_both(0.6, "old")
+    low, high = during(3.5, "low tab", "Play on " + NAMES[LOOPBACK])
+    expect_true("beside a tab from before the extension: nothing moves", low == high == 0, "%.2f s, %.2f s" % (low, high))
+    expect_true("the tab goes back into the browser", "low tab" in run("panel", application.pid)
+                and row_of(application, BROWSER) == NAMES[BUILT_IN])
+    low, high = during(5, "Reload first", "press")
+    expect_true("reload the old one: the first tab goes, the old one is not heard there", low > 1 and high == 0, "%.2f s, %.2f s" % (low, high))
+    expect("and plays on the browser's speaker", sent(browser, BUILT_IN), None, -12)
+    close_both()
+
+os.remove(os.path.join(FOLDER, BROWSER))
+finish()

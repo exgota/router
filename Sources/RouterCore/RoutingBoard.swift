@@ -190,6 +190,14 @@ public final class RoutingBoard {
     private var arrivedTabs: Set<BrowserTab.ID> = []
     /// Where a tab was meant to go that has to be reloaded first.
     private var wantedSpeakers: [BrowserTab.ID: Speaker.ID] = [:]
+    /// Tabs that have to be reloaded before others can leave the browser without them, and where those
+    /// were meant to go.
+    private var inTheWay: [BrowserTab.ID: [BrowserTab.ID: Speaker.ID]] = [:]
+    @ObservationIgnored private var handoffs: [BoardApp.ID: Handoff] = [:]
+    /// What the backend was told last.
+    @ObservationIgnored private var orders: (routes: [Route.Key: Route], tabs: [BrowserTab.ID: Speaker.ID]) = ([:], [:])
+    /// Tabs that were heard of since their last order, so they are where it sent them.
+    @ObservationIgnored private var obeyed: Set<BrowserTab.ID> = []
     /// Of the connected speakers that have a volume.
     public private(set) var hardwareVolumes: [Speaker.ID: HardwareVolume] = [:]
     /// Speakers whose volume was just set here. Some take a moment to report it.
@@ -309,6 +317,7 @@ public final class RoutingBoard {
             guard let move = neededMove(of: app), movesTabByTab(app, from: move.native) else { continue }
             for tab in tabsInside(app.id) { moved[tab.id] = move.target }
         }
+        for handoff in handoffs.values { moved.merge(handoff.held) { _, held in held } }
         return moved
     }
 
@@ -316,9 +325,15 @@ public final class RoutingBoard {
     public var routes: [Route.Key: Route] {
         var routes: [Route.Key: Route] = [:]
         for app in apps {
-            guard let move = neededMove(of: app), !movesTabByTab(app, from: move.native) else { continue }
-            let hasPulledTabs = (browsers[app.id] ?? []).contains { separateSpeaker(of: $0) != nil }
-            routes[.app(app.id)] = Route(speaker: move.target, volume: level(of: move.target), source: hasPulledTabs ? move.native : nil)
+            guard let move = neededMove(of: app) else { continue }
+            var source: Speaker.ID?
+            if movesTabByTab(app, from: move.native) {
+                guard let handoff = handoffs[app.id] else { continue }
+                source = handoff.source
+            } else if (browsers[app.id] ?? []).contains(where: { separateSpeaker(of: $0) != nil }) {
+                source = move.native
+            }
+            routes[.app(app.id)] = Route(speaker: move.target, volume: level(of: move.target), source: source)
         }
         for id in connected where level(of: id) != 1 {
             let excluded = apps.map(\.id).filter { app in
@@ -334,6 +349,62 @@ public final class RoutingBoard {
         let native = app.ownSpeaker ?? defaultSpeaker
         return target != native ? (target, native) : nil
     }
+
+    // MARK: - From one tap to single tabs
+
+    /// Without its tap, a browser is heard from its old speaker until the extension has moved every tab.
+    /// So the tap stays until the tabs that play have arrived.
+    private struct Handoff {
+        /// What the tap takes.
+        let source: Speaker.ID?
+        /// Tabs on their way to the browser's old speaker, which the tap would take along. They stay where
+        /// they are for now.
+        let held: [BrowserTab.ID: Speaker.ID]
+        let start: Date
+    }
+
+    /// The extension says nothing about a tab that has just gone quiet.
+    private nonisolated static let patience: TimeInterval = 8
+
+    private func updateHandoffs(now: Date) {
+        for app in apps where browsers[app.id] != nil {
+            guard let move = neededMove(of: app), movesTabByTab(app, from: move.native) else { handoffs[app.id] = nil; continue }
+            if handoffs[app.id] == nil {
+                guard let tap = orders.routes[.app(app.id)] else { continue }
+                let leaving = (browsers[app.id] ?? []).filter { separateSpeaker(of: $0) == move.native }
+                let held = leaving.compactMap { tab in orders.tabs[tab.id].map { (tab.id, $0) } }.filter { $0.1 != move.native }
+                handoffs[app.id] = Handoff(source: tap.source, held: Dictionary(uniqueKeysWithValues: held), start: now)
+            }
+            let wanted = movedTabs
+            let missing = tabsInside(app.id).filter { tab in
+                tab.isPlaying && !(obeyed.contains(tab.id) && orders.tabs[tab.id] == wanted[tab.id])
+            }
+            let isLate = now.timeIntervalSince(handoffs[app.id]!.start) > Self.patience
+            if missing.isEmpty || isLate && !missing.contains(where: { stuckTabs[$0.id] == .asking }) { handoffs[app.id] = nil }
+        }
+        handoffs = handoffs.filter { handoff in browsers[handoff.key] != nil && apps.contains { $0.id == handoff.key } }
+    }
+
+    /// Nobody reports that a tab said nothing, so this has to be called now and then.
+    public func continueHandoffs(now: Date = Date()) {
+        if !handoffs.isEmpty { route(now: now) }
+    }
+
+    /// One of the tabs that would stay behind can't be moved. Without the tap it would be heard from the
+    /// wrong speaker, so nothing changes, and the tabs that were leaving go back.
+    private func cancelHandoff(of browser: BoardApp.ID, because tab: BrowserTab.ID, _ reason: StuckReason) {
+        guard let handoff = handoffs.removeValue(forKey: browser) else { return }
+        let native = apps.first { $0.id == browser }.flatMap { neededMove(of: $0)?.native }
+        var leaving: [BrowserTab.ID: Speaker.ID] = [:]
+        for other in browsers[browser] ?? [] where separateSpeaker(of: other) == native {
+            leaving[other.id] = native
+            memory.tabs[other.id] = handoff.held[other.id]
+        }
+        if reason == .reload { inTheWay[tab] = leaving }
+    }
+
+    /// It has to be reloaded before another tab can leave the browser without it.
+    public func isInTheWay(_ tab: BrowserTab.ID) -> Bool { inTheWay[tab] != nil }
 
     // MARK: - Volume
 
@@ -433,6 +504,8 @@ public final class RoutingBoard {
 
     public func move(_ item: BoardItem, to target: Placement) {
         guard canMove(item, to: target) else { return }
+        for tab in inTheWay.keys { stuckTabs[tab] = nil }
+        inTheWay = [:]
         switch (item, target) {
         case let (.everythingElse, .speaker(id)):
             defaultSpeaker = id
@@ -455,13 +528,18 @@ public final class RoutingBoard {
     }
 
     /// For a tab that could not be moved because it was open before the extension. It starts again on
-    /// the speaker it was meant for.
-    public func reload(_ tab: BrowserTab.ID) {
-        guard let speaker = wantedSpeakers.removeValue(forKey: tab) else { return }
-        stuckTabs[tab] = nil
-        memory.tabs[tab] = speaker
+    /// the speaker it was meant for, and the tabs that waited for it go to theirs.
+    public func reload(_ id: BrowserTab.ID) {
+        var speakers = inTheWay.removeValue(forKey: id) ?? [:]
+        if let speaker = wantedSpeakers.removeValue(forKey: id) { speakers[id] = speaker }
+        guard !speakers.isEmpty else { return }
+        stuckTabs[id] = nil
+        for (id, speaker) in speakers {
+            guard let tab = tab(id) else { continue }
+            memory.tabs[id] = speaker == self.speaker(ofBrowser: tab.browser) ? nil : speaker
+        }
         // First, so that the old page is not asked to move once more.
-        backend?.reloadTab(tab)
+        backend?.reloadTab(id)
         commit()
     }
 
@@ -470,9 +548,13 @@ public final class RoutingBoard {
         route()
     }
 
-    private func route() {
-        backend?.setRoutes(routes)
-        backend?.setTabs(movedTabs)
+    private func route(now: Date = Date()) {
+        updateHandoffs(now: now)
+        let next = (routes: routes, tabs: movedTabs)
+        obeyed = obeyed.filter { next.tabs[$0] != nil && next.tabs[$0] == orders.tabs[$0] }
+        orders = next
+        backend?.setRoutes(next.routes)
+        backend?.setTabs(next.tabs)
         backend?.setTune(tune.flatMap { tune in
             guard tune.isPlaying, let speaker = speaker(of: tune) else { return nil }
             return TuneSound(speaker: speaker, gain: VolumeTaper.gain(position: level(of: speaker)))
@@ -512,6 +594,7 @@ public final class RoutingBoard {
         browsers[browser] = tabs
         stuckTabs = stuckTabs.filter { tab($0.key) != nil }
         wantedSpeakers = wantedSpeakers.filter { stuckTabs[$0.key] != nil }
+        inTheWay = inTheWay.filter { stuckTabs[$0.key] != nil }
         arrivedTabs = arrivedTabs.filter { tab($0) != nil }
         // Tabs that were closed are not coming back. Another session's tabs might belong to a
         // profile that has not reported yet, so those stay.
@@ -527,18 +610,30 @@ public final class RoutingBoard {
     /// The extension heard from the page that its sound is on the speaker now.
     public func tabMoved(_ id: BrowserTab.ID) {
         guard tab(id) != nil else { return }
-        if stuckTabs[id] == .asking { stuckTabs[id] = nil }
+        // Also after someone reloaded it in the browser.
+        stuckTabs[id] = nil
+        wantedSpeakers[id] = nil
+        inTheWay[id] = nil
         arrivedTabs.insert(id)
+        guard orders.tabs[id] != nil else { return }
+        obeyed.insert(id)
+        continueHandoffs()
     }
 
     /// The tab's sound could not be moved, so the tab goes back to its browser.
     public func tabIsStuck(_ id: BrowserTab.ID, _ reason: StuckReason) {
-        guard tab(id) != nil else { return }
+        // Without an order this is an answer to an earlier one.
+        guard let tab = tab(id), let speaker = movedTabs[id] else { return }
         stuckTabs[id] = reason
         arrivedTabs.remove(id)
+        obeyed.remove(id)
         guard reason != .asking else { return }
-        wantedSpeakers[id] = reason == .reload ? movedTabs[id] : nil
-        memory.tabs[id] = nil
+        if separateSpeaker(of: tab) == nil, handoffs[tab.browser] != nil {
+            cancelHandoff(of: tab.browser, because: id, reason)
+        } else {
+            wantedSpeakers[id] = reason == .reload ? speaker : nil
+            memory.tabs[id] = nil
+        }
         commit()
     }
 

@@ -41,7 +41,8 @@ the extension and the running app over a socket only you can open.
   headsets: when Chrome first opens one, macOS asks about the microphone. The extension tries again
   every few seconds, and the tab moves after either answer.
 - When a tab stays behind on the very speaker Chrome is moved away from, a tap would take that tab
-  along. In that case the extension moves Chrome's other tabs one by one instead.
+  along. In that case the extension moves Chrome's other tabs one by one instead. The tap
+  stays until those that play have arrived, or they would be heard from the old speaker meanwhile.
 - Chrome checks whether a page may use a speaker each time a player opens it, also for the next track
   and after a pause of about 15 seconds. Without the permission at that moment the player stays silent
   for good. So `page.js` lets every player open on the Mac's own speaker, muted, and the extension moves
@@ -69,6 +70,7 @@ silent speaker. `scripts/copy_to_macbook` copies everything they need.
 ```sh
 ./check_routes                  # drags test tones around and measures where they arrive
 ./check_tabs                    # the same for tabs, with a stand-in browser and without the mouse
+./check_handoff                 # what is heard while one tab leaves a browser that was moved
 ./check_long_play               # leaves both playing on a busy Mac and looks for silence
 node check_extension.mjs        # the extension in a test Chrome; needs playwright in node_modules
 ./record_panel                  # a video of the panel with pretend apps

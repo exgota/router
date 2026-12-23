@@ -43,8 +43,10 @@ enum Snapshots {
                        drag: .init(item: .tab(tabs[1]), grip: .zero, pointer: CGPoint(x: 215, y: 238),
                                    target: .speaker("mini"), tilt: 5)), "9_dragging_a_tab", folder)
         browser.move(.tab(tabs[1]), to: .speaker("mini"))
-        browser.tabIsStuck(tabs[2], .page)
-        browser.tabIsStuck(tabs[0], .reload)
+        for (tab, reason) in [(tabs[2], StuckReason.page), (tabs[0], .reload)] {
+            browser.move(.tab(tab), to: .speaker("mini"))
+            browser.tabIsStuck(tab, reason)
+        }
         save(BoardView(board: browser, open: .browser("com.google.Chrome")), "10_tab_pulled_out", folder)
         browser.update(tabs: DemoBackend.tabs + [DemoBackend.blackIconTab, DemoBackend.plainTab], of: "com.google.Chrome")
         save(BoardView(board: browser, open: .browser("com.google.Chrome")), "14_other_icons", folder)
@@ -52,7 +54,14 @@ enum Snapshots {
         save(BoardView(board: browser, open: .browser("com.google.Chrome")), "11_no_extension_yet", folder)
         save(BrowserSetupView {}, "12_connect_chrome", folder)
         saveFirstRun(in: folder)
-        withExtendedLifetime((firstBackend, backend, browserBackend)) {}
+
+        let moved = RoutingBoard()
+        let movedBackend = DemoBackend(board: moved)
+        moved.move(.app("com.google.Chrome"), to: .speaker("mini"))
+        moved.move(.tab(tabs[0]), to: .speaker("pa"))
+        moved.tabIsStuck(tabs[2], .reload)
+        save(BoardView(board: moved, open: .browser("com.google.Chrome")), "17_reload_first", folder)
+        withExtendedLifetime((firstBackend, backend, browserBackend, movedBackend)) {}
     }
 
     /// Every step in the order a new user meets them, and the ways it can go wrong.

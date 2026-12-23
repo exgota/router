@@ -140,6 +140,7 @@ public final class CoreAudioRouter: RoutingBackend {
             board.update(apps: entries.map(\.app))
         }
         checkTabs()
+        board.continueHandoffs()
         synchronizeTaps()
     }
 

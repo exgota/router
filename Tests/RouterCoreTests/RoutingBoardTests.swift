@@ -38,14 +38,136 @@ final class RoutingBoardTests: XCTestCase {
         XCTAssertEqual(backend.tabs, [lofi: "headphones"])
     }
 
-    func testTabLeftOnTheSpeakerItsBrowserWasMovedAwayFrom() {
+    // MARK: - From one tap to single tabs
+
+    private let mix = "com.google.Chrome|demo:3"
+    private let wholeTap = [Route.Key.app("com.google.Chrome"): Route(speaker: "mini", volume: 1)]
+
+    /// The Mac plays on "pa", the browser was moved to "mini", and one of its tabs goes back to "pa".
+    private func leaveTheBrowser() -> (RoutingBoard, DemoBackend) {
         let (board, backend) = makeBoard()
         board.move(chrome, to: .speaker("mini"))
         board.move(.tab(lofi), to: .speaker("pa"))
-        XCTAssertTrue(backend.routes.isEmpty)
-        XCTAssertEqual(backend.tabs[lofi], "pa")
-        XCTAssertEqual(backend.tabs[shower], "mini")
+        return (board, backend)
     }
+
+    func testTabLeftOnTheSpeakerItsBrowserWasMovedAwayFrom() {
+        let (board, backend) = leaveTheBrowser()
+        XCTAssertEqual(backend.tabs, [lofi: "pa", shower: "mini", mix: "mini"])
+        XCTAssertEqual(backend.routes, wholeTap, "without it, the others are heard on the old speaker until they are moved")
+        board.tabMoved(lofi)
+        XCTAssertEqual(backend.routes, wholeTap)
+        board.tabMoved(mix)
+        XCTAssertTrue(backend.routes.isEmpty, "a quiet tab is not waited for")
+        XCTAssertEqual(backend.tabs, [lofi: "pa", shower: "mini", mix: "mini"])
+        XCTAssertEqual(speaker(of: .tab(lofi), on: board), "pa")
+    }
+
+    func testTheTapDoesNotWaitForeverForATabThatSaysNothing() {
+        let (board, backend) = leaveTheBrowser()
+        board.continueHandoffs(now: Date(timeIntervalSinceNow: 5))
+        XCTAssertEqual(backend.routes, wholeTap)
+        board.tabIsStuck(mix, .asking)
+        board.continueHandoffs(now: Date(timeIntervalSinceNow: 60))
+        XCTAssertEqual(backend.routes, wholeTap, "Chrome's question may take someone a while")
+        board.tabMoved(mix)
+        XCTAssertTrue(backend.routes.isEmpty)
+
+        let (silent, other) = leaveTheBrowser()
+        silent.continueHandoffs(now: Date(timeIntervalSinceNow: 10))
+        XCTAssertTrue(other.routes.isEmpty)
+    }
+
+    func testPuttingTheTabBackWhileTheOthersAreBeingMovedKeepsTheTap() {
+        let (board, backend) = leaveTheBrowser()
+        board.move(.tab(lofi), to: .speaker("mini"))
+        XCTAssertEqual(backend.routes, wholeTap)
+        XCTAssertTrue(backend.tabs.isEmpty)
+        board.tabMoved(mix)
+        XCTAssertEqual(backend.routes, wholeTap)
+    }
+
+    func testTabComingFromAThirdSpeakerStaysThereUntilTheOthersAreMoved() {
+        let (board, backend) = makeBoard()
+        board.move(chrome, to: .speaker("mini"))
+        board.move(.tab(lofi), to: .speaker("headphones"))
+        board.tabMoved(lofi)
+        let tap = [Route.Key.app(chromeID): Route(speaker: "mini", volume: 1, source: "pa")]
+        XCTAssertEqual(backend.routes, tap)
+        board.move(.tab(lofi), to: .speaker("pa"))
+        XCTAssertEqual(backend.routes, tap)
+        XCTAssertEqual(backend.tabs, [lofi: "headphones", shower: "mini", mix: "mini"], "the tap would take it to the browser's speaker")
+        board.tabMoved(mix)
+        XCTAssertTrue(backend.routes.isEmpty)
+        XCTAssertEqual(backend.tabs, [lofi: "pa", shower: "mini", mix: "mini"])
+    }
+
+    func testTabFromBeforeTheExtensionKeepsOthersFromLeavingUntilItIsReloaded() {
+        let (board, backend) = leaveTheBrowser()
+        board.tabIsStuck(mix, .reload)
+        XCTAssertEqual(board.stuckTabs, [mix: .reload])
+        XCTAssertTrue(board.isInTheWay(mix))
+        XCTAssertNil(speaker(of: .tab(lofi), on: board))
+        XCTAssertEqual(backend.routes, wholeTap)
+        XCTAssertTrue(backend.tabs.isEmpty)
+        board.tabIsStuck(mix, .reload)
+        XCTAssertTrue(backend.tabs.isEmpty, "a late answer to the last order changes nothing")
+
+        board.reload(mix)
+        XCTAssertEqual(backend.reloadedTabs, [mix])
+        XCTAssertTrue(board.stuckTabs.isEmpty)
+        XCTAssertEqual(speaker(of: .tab(lofi), on: board), "pa")
+        XCTAssertEqual(backend.routes, wholeTap)
+        XCTAssertEqual(backend.tabs, [lofi: "pa", shower: "mini", mix: "mini"])
+        board.tabMoved(mix)
+        XCTAssertTrue(backend.routes.isEmpty)
+        XCTAssertNil(speaker(of: .tab(mix), on: board), "it never left the browser")
+    }
+
+    func testPageThatCannotBeMovedKeepsOthersFromLeaving() {
+        let (board, backend) = leaveTheBrowser()
+        board.tabIsStuck(mix, .page)
+        XCTAssertEqual(board.stuckTabs, [mix: .page])
+        XCTAssertFalse(board.isInTheWay(mix))
+        XCTAssertNil(speaker(of: .tab(lofi), on: board))
+        XCTAssertEqual(backend.routes, wholeTap)
+        XCTAssertTrue(backend.tabs.isEmpty)
+    }
+
+    func testAnotherMoveForgetsWhatWaitedForAReload() {
+        let (board, backend) = leaveTheBrowser()
+        board.tabIsStuck(mix, .reload)
+        board.move(.tab(lofi), to: .speaker("headphones"))
+        XCTAssertTrue(board.stuckTabs.isEmpty)
+        board.reload(mix)
+        XCTAssertTrue(backend.reloadedTabs.isEmpty)
+        XCTAssertEqual(speaker(of: .tab(lofi), on: board), "headphones")
+    }
+
+    /// For example after a restart of this app, when there was no tap to keep.
+    func testTabInsideTheBrowserThatIsStuckKeepsItsOrder() {
+        let (board, backend) = leaveTheBrowser()
+        board.tabMoved(mix)
+        board.tabIsStuck(mix, .reload)
+        XCTAssertEqual(board.stuckTabs, [mix: .reload])
+        XCTAssertFalse(board.isInTheWay(mix))
+        XCTAssertEqual(speaker(of: .tab(lofi), on: board), "pa")
+        XCTAssertEqual(backend.tabs[mix], "mini")
+        board.reload(mix)
+        XCTAssertEqual(backend.reloadedTabs, [mix])
+        XCTAssertEqual(backend.tabs[mix], "mini")
+        XCTAssertNil(board.memory.tabs[mix], "or it would be pulled out once the browser moves")
+    }
+
+    func testTabThatWasReloadedInTheBrowserLosesItsLabel() {
+        let (board, _) = leaveTheBrowser()
+        board.tabMoved(mix)
+        board.tabIsStuck(mix, .reload)
+        board.tabMoved(mix)
+        XCTAssertTrue(board.stuckTabs.isEmpty)
+    }
+
+    // MARK: - Tabs that were pulled out
 
     func testDroppingATabOnItsBrowsersRowPutsItBack() {
         let (board, backend) = makeBoard()
@@ -76,6 +198,7 @@ final class RoutingBoardTests: XCTestCase {
             BrowserTab(id: "long:\($0)", browser: chromeID, title: "\($0)", site: "example.com", icon: nil, isPlaying: $0 == 7 || $0 == 19)
         }
         board.update(tabs: tabs, of: chromeID)
+        board.move(.tab("long:12"), to: .speaker("mini"))
         board.tabIsStuck("long:12", .reload)
         XCTAssertEqual(board.listedTabs(in: chromeID, atMost: 5).map(\.title), ["1", "2", "7", "12", "19"])
         XCTAssertEqual(board.listedTabs(in: chromeID, atMost: 20).count, 20)

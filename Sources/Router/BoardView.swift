@@ -324,7 +324,7 @@ struct BoardView: View {
             case let .browser(id):
                 VStack(spacing: 0) {
                     ForEach(drawer.tabs, id: \.self) { tab in
-                        TabLine(title: name(of: .tab(tab)), stuck: board.stuckTabs[tab],
+                        TabLine(title: name(of: .tab(tab)), stuck: board.stuckTabs[tab], isInTheWay: board.isInTheWay(tab),
                                 isHeld: drag?.item == .tab(tab), isHovered: hovered == .tab(tab) && drag == nil) { board.reload(tab) }
                     }
                     if board.browsers[id] == nil {

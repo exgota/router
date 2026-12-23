@@ -248,6 +248,7 @@ struct TabCount: View {
 struct TabLine: View {
     let title: String
     let stuck: StuckReason?
+    let isInTheWay: Bool
     let isHeld: Bool
     let isHovered: Bool
     let reload: () -> Void
@@ -258,8 +259,9 @@ struct TabLine: View {
             Spacer(minLength: 0)
             switch stuck {
             case .reload:
-                Button("Reload to move", action: reload).buttonStyle(ChipButtonStyle())
-                    .help("This tab was open before the extension. Reload it, and it plays on the speaker you chose.")
+                Button(isInTheWay ? "Reload first" : "Reload to move", action: reload).buttonStyle(ChipButtonStyle())
+                    .help(isInTheWay ? "This tab was open before the extension. Reload it, and the other tab can go without it."
+                          : "This tab was open before the extension. Reload it, and it plays on the speaker you chose.")
             case .page:
                 Text("Chrome won't allow it").foregroundStyle(Style.quiet).fixedSize()
                     .help("Chrome keeps extensions out of its own pages, and out of players that belong to another site.")

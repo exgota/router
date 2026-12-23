@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- With Chrome on another speaker, dragging one tab back to the Mac's own speaker took the other tabs
+  along for a moment. They stay where they are now.
+- If one of those other tabs was open before the extension, nothing moves, and that tab has a Reload
+  first button. It reloads the tab and then moves the one you dragged.
+
 ## 0.2.0
 
 - Volume now belongs to speakers, from 0 to 200. Up to 100 it is the speaker's own volume in macOS, and

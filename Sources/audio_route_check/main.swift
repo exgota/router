@@ -12,9 +12,12 @@ import Foundation
 //   audio_route_check tone HERTZ SECONDS [SPEAKER_UID]
 //   audio_route_check loopback SPEAKER_UID SECONDS HERTZ...   what a loopback device received
 //   audio_route_check levels SPEAKER_UID SECONDS HERTZ...     the same for each quarter second, one per line
+//   audio_route_check audible SPEAKER_UID SECONDS HERTZ...    for how many seconds each tone arrived there
 //   audio_route_check output PID SPEAKER_UID SECONDS HERTZ... what one process sends to a speaker
-//   audio_route_check browser SECONDS                 a stand-in browser: "low tab" plays 440 Hz and
-//                                                     "high tab" 880, and the app can move each
+//   audio_route_check browser SECONDS [DELAY [old]]   a stand-in browser: "low tab" plays 440 Hz and
+//                                                     "high tab" 5000, and the app can move each, which
+//                                                     takes DELAY seconds. With "old", the high tab was
+//                                                     open before the extension and needs a reload.
 //   audio_route_check volume SPEAKER_UID [LEVEL]      reads or sets a silent speaker's own volume, 0 to 1
 //   audio_route_check permissions
 //   audio_route_check test_speaker UID NAME SECONDS   a speaker that is unplugged after SECONDS
@@ -257,11 +260,24 @@ func play(hertz: Double, seconds: Double, on uid: String?) {
 final class StandInBrowser {
     private struct Tab {
         let id: String, title: String, tone: Tone
-        var queue: AudioQueueRef
+        var queue: AudioQueueRef?
         var speaker: String?
     }
 
-    private var tabs = [("s:1", "low tab", 440.0), ("s:2", "high tab", 880.0)].map { id, title, hertz in
+    /// How long Chrome takes to move a tab.
+    private let delay: Double
+    /// Tabs from before the extension, which it can't move.
+    private var old: Set<String>
+    private var wanted: [String: String] = [:]
+    /// Everything about the tabs happens here, one thing after the other, as in the extension.
+    private let work = DispatchQueue(label: "tabs")
+
+    init(delay: Double, hasOldTab: Bool) {
+        self.delay = delay
+        old = hasOldTab ? ["s:2"] : []
+    }
+
+    private var tabs = [("s:1", "low tab", 440.0), ("s:2", "high tab", 5000.0)].map { id, title, hertz in
         let tone = Tone(hertz: hertz)
         return Tab(id: id, title: title, tone: tone, queue: startTone(tone, on: nil))
     }
@@ -272,26 +288,59 @@ final class StandInBrowser {
                 send(["browser": "exe:" + Bundle.main.executablePath!], to: socket)
                 while let message = receive(from: socket) {
                     // The app says which extension it wants, and this is always the right one.
-                    if let version = message["version"] as? String {
-                        let list = tabs.map { ["id": $0.id, "title": $0.title, "site": "", "icon": "", "isPlaying": true] as [String: Any] }
-                        send(["version": version, "tabs": list], to: socket)
-                    }
-                    if let sounds = message["sounds"] as? [String: String] { obey(sounds) }
+                    if let version = message["version"] as? String { work.sync { self.version = version; report(to: socket) } }
+                    if let sounds = message["sounds"] as? [String: String] { obey(sounds, socket) }
+                    if let id = message["reload"] as? String { work.async { [self] in reload(id, socket) } }
                 }
-                close(socket)
-                obey([:])
+                obey([:], socket)
+                work.sync { _ = close(socket) }
             }
             Thread.sleep(forTimeInterval: 0.3)
         }
     }
 
-    private func obey(_ sounds: [String: String]) {
-        for index in tabs.indices where tabs[index].speaker != sounds[tabs[index].id] {
-            tabs[index].speaker = sounds[tabs[index].id]
-            AudioQueueDispose(tabs[index].queue, true)
-            let uid = outputs().first { text($0, kAudioObjectPropertyName) == tabs[index].speaker }
-                .map { text($0, kAudioDevicePropertyDeviceUID) }
-            tabs[index].queue = startTone(tabs[index].tone, on: uid)
+    private var version = ""
+
+    private func report(to socket: Int32) {
+        let list = tabs.map { ["id": $0.id, "title": $0.title, "site": "", "icon": "", "isPlaying": $0.queue != nil] as [String: Any] }
+        send(["version": version, "tabs": list], to: socket)
+    }
+
+    private func obey(_ sounds: [String: String], _ socket: Int32) {
+        work.sync { wanted = sounds }
+        for index in 0 ..< 2 {
+            work.asyncAfter(deadline: .now() + delay) { [self] in place(index, socket) }
+        }
+    }
+
+    private func place(_ index: Int, _ socket: Int32) {
+        let id = tabs[index].id
+        guard tabs[index].speaker != wanted[id], tabs[index].queue != nil else { return }
+        if old.contains(id) { return send(["stuck": ["id": id, "reason": "reload", "problem": "older than the extension"]], to: socket) }
+        tabs[index].speaker = wanted[id]
+        AudioQueueDispose(tabs[index].queue!, true)
+        play(index)
+        if wanted[id] != nil { send(["moved": id], to: socket) }
+    }
+
+    private func play(_ index: Int) {
+        let uid = outputs().first { text($0, kAudioObjectPropertyName) == tabs[index].speaker }
+            .map { text($0, kAudioDevicePropertyDeviceUID) }
+        tabs[index].queue = startTone(tabs[index].tone, on: uid)
+    }
+
+    /// The new page is silent until someone presses play a second later.
+    private func reload(_ id: String, _ socket: Int32) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }), let queue = tabs[index].queue else { return }
+        old.remove(id)
+        AudioQueueDispose(queue, true)
+        tabs[index].queue = nil
+        report(to: socket)
+        work.asyncAfter(deadline: .now() + 1) { [self] in
+            tabs[index].speaker = wanted[id]
+            play(index)
+            report(to: socket)
+            if wanted[id] != nil { send(["moved": id], to: socket) }
         }
     }
 
@@ -355,8 +404,8 @@ final class Meter: @unchecked Sendable {
     func level(hertz: Double) -> Double { levels(hertz: hertz).max() ?? -120 }
 
     /// One frequency in each quarter second.
-    func levels(hertz: Double) -> [Double] {
-        let window = Int(rate / 4)
+    func levels(hertz: Double, every length: Double = 0.25) -> [Double] {
+        let window = Int(rate * length)
         return stride(from: 0, to: samples.count - window + 1, by: window).map { start in
             var (sine, cosine) = (0.0, 0.0)
             for index in 0 ..< window {
@@ -460,7 +509,8 @@ case "tone":
 case "browser":
     signal(SIGPIPE, SIG_IGN)
     DispatchQueue.main.asyncAfter(deadline: .now() + number(1)) { exit(0) }
-    Thread.detachNewThread { StandInBrowser().run() }
+    let standIn = StandInBrowser(delay: arguments.count > 2 ? number(2) : 0, hasOldTab: arguments.last == "old")
+    Thread.detachNewThread { standIn.run() }
     dispatchMain()
 case "loopback":
     let meter = Meter()
@@ -472,6 +522,13 @@ case "levels":
     meter.record(device(arguments[1]), seconds: number(2))
     let levels = (3 ..< arguments.count).map { meter.levels(hertz: number($0)) }
     for index in levels[0].indices { print(levels.map { String(format: "%.1f", $0[index]) }.joined(separator: "\t")) }
+case "audible":
+    let meter = Meter(), length = 0.02
+    meter.record(device(arguments[1]), seconds: number(2))
+    let seconds = (3 ..< arguments.count).map { index in
+        "\"\(arguments[index])\": " + String(format: "%.2f", length * Double(meter.levels(hertz: number(index), every: length).filter { $0 > -50 }.count))
+    }
+    print("{\(seconds.joined(separator: ", "))}")
 case "output":
     measureOutput(of: pid_t(number(1)), on: arguments[2], seconds: number(3), (4 ..< arguments.count).map(number))
 case "permissions":

@@ -12,7 +12,8 @@ APPLICATION = os.path.join(FOLDER, "Router.app/Contents/MacOS/Router")
 SETTINGS = "com.exgota.router"
 LOOPBACK = "BlackHole2ch_UID"
 BUILT_IN = "BuiltInSpeakerDevice"
-LOW, HIGH = 440, 880
+# Far apart: to the meter, the start of one tone is a click that reaches up to its neighbours.
+LOW, HIGH = 440, 5000
 results = []
 children = []
 

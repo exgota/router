@@ -10,8 +10,8 @@
 	<key>CFBundleName</key><string>Router</string>
 	<key>CFBundleDisplayName</key><string>Router</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.2.0</string>
-	<key>CFBundleVersion</key><string>3</string>
+	<key>CFBundleShortVersionString</key><string>0.2.1</string>
+	<key>CFBundleVersion</key><string>4</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSAudioCaptureUsageDescription</key><string>This is how Router moves an app's sound to another speaker, or turns a speaker up past 100. Nothing is recorded or sent anywhere.</string>
