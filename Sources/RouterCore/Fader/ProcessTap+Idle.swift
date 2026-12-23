@@ -64,6 +64,7 @@ extension ProcessTap {
                 throw error
             }
             isSuspended = true
+            healthTask?.cancel()
             ProcessTapWakeMonitor.shared.watch(self)
             let id = tapID
             Self.logger.debug("Suspended idle tap \(id)")
@@ -80,6 +81,7 @@ extension ProcessTap {
         do {
             try checked(AudioDeviceStart(aggregateID, procID), "resume aggregate device")
             isSuspended = false
+            watchHealth()
             ProcessTapWakeMonitor.shared.unwatch(self)
             do {
                 try setTapMuteBehavior(.mutedWhenTapped)
@@ -104,6 +106,7 @@ extension ProcessTap {
     func holdSilent() {
         isHeld = true
         stopIdleLifecycle()
+        healthTask?.cancel()
         do {
             try setTapMuteBehavior(.muted)
         } catch {

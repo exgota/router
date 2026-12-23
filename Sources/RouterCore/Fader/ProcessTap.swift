@@ -39,7 +39,7 @@ final class ProcessTap: @unchecked Sendable {
     var procID: AudioDeviceIOProcID?
     var tapDescription: CATapDescription?
     var idleTask: Task<Void, Never>?
-    private var healthTask: Task<Void, Never>?
+    var healthTask: Task<Void, Never>?
     var isProcessPlaying = true
     private let ioQueue = DispatchQueue(label: "com.exgota.router.io", qos: .userInteractive)
 
@@ -142,16 +142,17 @@ final class ProcessTap: @unchecked Sendable {
         Self.logger.info("Tap \(tap) plays processes \(self.processObjectIDs) through aggregate \(aggregate)")
     }
 
+    /// Runs while the IO does.
     @MainActor
-    private func watchHealth() {
-        healthTask = Task { @MainActor [weak self] in
-            var last = TapHealth.Count()
+    func watchHealth() {
+        healthTask = Task { @MainActor [weak self, start = _zeros.count] in
+            var last = start
             while true {
                 try? await Task.sleep(for: .seconds(TapHealth.interval), tolerance: .milliseconds(50))
                 guard !Task.isCancelled, let self else { return }
                 let count = _zeros.count
                 defer { last = count }
-                guard isProcessPlaying, !isSuspended, !isHeld, health.isBroken(after: count - last) else { continue }
+                guard isProcessPlaying, health.isBroken(after: count - last) else { continue }
                 let (tap, new) = (tapID, count - last)
                 Self.logger.notice("Tap \(tap) is silent: \(new.silentFrames) of \(new.frames) frames, \(new.gaps) gaps")
                 isSilent = true
