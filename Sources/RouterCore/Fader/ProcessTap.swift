@@ -33,6 +33,7 @@ final class ProcessTap: @unchecked Sendable {
     private nonisolated(unsafe) var _limiter: PeakLimiter?
     /// Written by the real-time thread only, and read once per `TapHealth.interval`.
     private nonisolated(unsafe) var _zeros = ZeroCounter()
+    private let countsZeros = TapHealth.isNeeded
 
     var tapID = AudioObjectID.unknown
     var aggregateID = AudioObjectID.unknown
@@ -49,7 +50,7 @@ final class ProcessTap: @unchecked Sendable {
     let source: String?
     @MainActor var isSuspended = false
     @MainActor var isHeld = false
-    /// It delivers zeros while its app plays. It keeps running until replaced.
+    /// It lost its app's sound, all or part of it. It keeps running until replaced.
     @MainActor private(set) var isSilent = false
     /// Handed on to the replacement, so an app that really is silent gets a new tap less and less often.
     @MainActor var health = TapHealth()
@@ -145,6 +146,7 @@ final class ProcessTap: @unchecked Sendable {
     /// Runs while the IO does.
     @MainActor
     func watchHealth() {
+        guard countsZeros else { return }
         healthTask = Task { @MainActor [weak self, start = _zeros.count] in
             var last = start
             while true {
@@ -152,9 +154,9 @@ final class ProcessTap: @unchecked Sendable {
                 guard !Task.isCancelled, let self else { return }
                 let count = _zeros.count
                 defer { last = count }
-                guard isProcessPlaying, health.isBroken(after: count - last) else { continue }
+                guard isProcessPlaying, health.needsReplacement(after: count - last) else { continue }
                 let (tap, new) = (tapID, count - last)
-                Self.logger.notice("Tap \(tap) is silent: \(new.silentFrames) of \(new.frames) frames, \(new.gaps) gaps")
+                Self.logger.notice("Replacing tap \(tap): \(new.silentFrames) of \(new.frames) frames silent, \(new.gaps) gaps")
                 isSilent = true
                 onBroken?()
             }
@@ -265,7 +267,7 @@ final class ProcessTap: @unchecked Sendable {
             let tappedSamples = inData.assumingMemoryBound(to: Float.self)
             let tappedLayout = TapMix.Layout(channels: Int(tapped.mNumberChannels),
                                              count: Int(tapped.mDataByteSize) / MemoryLayout<Float>.size)
-            _zeros.read(tappedSamples, layout: tappedLayout)
+            if countsZeros { _zeros.read(tappedSamples, layout: tappedLayout) }
             let layout = TapMix.Layout(channels: Int(outBuffer.mNumberChannels),
                                        count: Int(outBuffer.mDataByteSize) / MemoryLayout<Float>.size)
             _currentGain = TapMix.mix(

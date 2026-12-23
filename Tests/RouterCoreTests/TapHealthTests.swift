@@ -14,9 +14,12 @@ final class TapHealthTests: XCTestCase {
     private func tone(_ frames: Int) -> [Float] { (0 ..< frames).map { Float(sin(Double($0) * 0.0576 + 0.1)) } }
     private func zeros(_ frames: Int) -> [Float] { .init(repeating: 0, count: frames) }
 
-    /// How many half seconds pass before each replacement.
-    private func replacements(_ health: inout TapHealth, _ count: TapHealth.Count, looks: Int) -> [Int] {
-        (1 ... looks).filter { _ in health.isBroken(after: count) }
+    private let silent = TapHealth.Count(frames: 12000, silentFrames: 12000)
+    private let sound = TapHealth.Count(frames: 12000)
+
+    /// After which looks, counted from 1, the tap is replaced.
+    private func replacements(_ health: inout TapHealth, _ counts: [TapHealth.Count]) -> [Int] {
+        counts.indices.filter { health.needsReplacement(after: counts[$0]) }.map { $0 + 1 }
     }
 
     func testCountsGapsInSoundButNotPausesOrSingleZeros() {
@@ -31,26 +34,39 @@ final class TapHealthTests: XCTestCase {
         XCTAssertEqual(count(left, channels: 2), .init(frames: 2000, silentFrames: 0, gaps: 0))
     }
 
-    func testReplacesASilentTapAfterASecondAndThenLessAndLessOften() {
+    func testReplacesASilentTapQuicklyAndThenLessAndLessOften() {
         var health = TapHealth()
-        let silent = TapHealth.Count(frames: 24000, silentFrames: 24000)
-        XCTAssertEqual(replacements(&health, silent, looks: 14), [2, 6, 14])
-        XCTAssertEqual(replacements(&health, silent, looks: 1200).count, 2 + (1200 - 16 - 32) / 64)
+        XCTAssertEqual(replacements(&health, .init(repeating: silent, count: 93)), [3, 9, 21, 45, 69, 93])
     }
 
-    func testReplacesATapWithGapsAndLeavesAFewAlone() {
+    /// What dying taps delivered on macOS 26. The first kept a trickle of sound, the second had short gaps.
+    func testReplacesATapThatIsNotEntirelySilent() {
         var health = TapHealth()
-        XCTAssertEqual(replacements(&health, .init(frames: 24000, silentFrames: 9000, gaps: 18), looks: 3), [2])
+        XCTAssertEqual(replacements(&health, [
+            .init(frames: 28160, silentFrames: 12547, gaps: 2), .init(frames: 31232, silentFrames: 30050, gaps: 2),
+            .init(frames: 25088, silentFrames: 24300, gaps: 1), .init(frames: 29696, silentFrames: 28908, gaps: 0),
+        ]), [3])
         health = TapHealth()
-        XCTAssertEqual(replacements(&health, .init(frames: 24000, silentFrames: 1000, gaps: 2), looks: 50), [])
+        XCTAssertEqual(replacements(&health, .init(repeating: .init(frames: 31744, silentFrames: 1196, gaps: 26), count: 3)), [3])
     }
 
-    func testSoundMakesItQuickAgainAndAnIdleAppIsLeftAlone() {
+    func testLeavesATapAloneThatRecoversByItself() {
         var health = TapHealth()
-        let silent = TapHealth.Count(frames: 24000, silentFrames: 24000)
-        _ = replacements(&health, silent, looks: 100)
-        XCTAssertEqual(replacements(&health, .init(), looks: 100), [])
-        _ = health.isBroken(after: .init(frames: 24000, silentFrames: 12000))
-        XCTAssertEqual(replacements(&health, silent, looks: 3), [2])
+        let blip = TapHealth.Count(frames: 27648, silentFrames: 2484, gaps: 1)
+        let longBlip = TapHealth.Count(frames: 28672, silentFrames: 12655, gaps: 0)
+        XCTAssertEqual(replacements(&health, .init(repeating: blip, count: 50)), [])
+        XCTAssertEqual(replacements(&health, [longBlip, longBlip] + .init(repeating: sound, count: 20) + [longBlip, longBlip]), [])
+    }
+
+    func testOnlyLastingSoundMakesItQuickAgain() {
+        var health = TapHealth()
+        _ = replacements(&health, .init(repeating: silent, count: 93))
+        XCTAssertEqual(replacements(&health, .init(repeating: sound, count: 19) + .init(repeating: silent, count: 24)), [43])
+        XCTAssertEqual(replacements(&health, .init(repeating: sound, count: 20) + .init(repeating: silent, count: 3)), [23])
+    }
+
+    func testAnAppThatPlaysNothingIsLeftAlone() {
+        var health = TapHealth()
+        XCTAssertEqual(replacements(&health, .init(repeating: .init(), count: 100)), [])
     }
 }

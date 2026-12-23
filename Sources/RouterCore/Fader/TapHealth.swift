@@ -1,10 +1,12 @@
 /// Notices a tap that no longer passes its app's sound on.
 ///
-/// On macOS 26 a tap can start to deliver zeros while its app plays on, first in short gaps and then
-/// for good, with every callback still on time. Nothing reports it, and only a new tap brings the
-/// sound back (https://developer.apple.com/forums/thread/825780). An app that really is silent looks
-/// the same, so each replacement in a row waits twice as long as the last. A needless one is not
-/// heard: it either happens in silence or crossfades.
+/// On macOS 26 a tap can start to deliver zeros while its app plays on, usually after the Mac was busy
+/// for a moment: at first in short gaps or with a trickle of sound left, then for good, and with every
+/// callback on time. Nothing reports it, and only a new tap brings the sound back
+/// (https://developer.apple.com/forums/thread/825780). macOS 15 and 27 did not in the same tests.
+///
+/// An app that really is silent looks the same, so each replacement in a row waits twice as long as the
+/// last. A needless one is not heard: it either happens in silence or crossfades.
 struct TapHealth {
     /// What a tap delivered, counted on the real-time thread.
     struct Count: Equatable {
@@ -17,23 +19,32 @@ struct TapHealth {
             Count(frames: new.frames - old.frames, silentFrames: new.silentFrames - old.silentFrames,
                   gaps: new.gaps - old.gaps)
         }
+
+        /// A tap that recovers by itself loses less than a tenth of a second.
+        var isBroken: Bool { silentFrames * 10 >= frames || gaps > 2 }
     }
 
-    static let interval = 0.5
-    static let longestWait = 32.0
-    /// Music has none of these, and a broken tap has dozens a second.
-    static let gapsAllowed = 2
+    static let isNeeded = if #available(macOS 27, *) { false } else if #available(macOS 26, *) { true } else { false }
 
-    private var wait = 1.0
+    static let interval = 0.25
+    static let firstWait = 0.75
+    static let longestWait = 6.0
+    /// This much sound without a gap, and the tap counts as healthy again.
+    static let recovery = 5.0
+
+    private var wait = firstWait
     private var brokenFor = 0.0
+    private var cleanFor = 0.0
 
     /// Call every `interval` with what arrived since the last call. True means replace the tap now.
-    mutating func isBroken(after count: Count) -> Bool {
+    mutating func needsReplacement(after count: Count) -> Bool {
         guard count.frames > 0 else { return false }
-        guard count.silentFrames == count.frames || count.gaps > Self.gapsAllowed else {
-            self = TapHealth()
+        guard count.isBroken else {
+            cleanFor += Self.interval
+            if cleanFor >= Self.recovery { self = TapHealth() }
             return false
         }
+        cleanFor = 0
         brokenFor += Self.interval
         guard brokenFor >= wait else { return false }
         brokenFor = 0

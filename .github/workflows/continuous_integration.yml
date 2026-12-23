@@ -52,6 +52,9 @@ jobs:
         if: always()
         working-directory: checks
         run: ./check_long_play
+      - name: What the app logged
+        if: failure()
+        run: log show --last 15m --info --style compact --predicate 'subsystem == "com.exgota.router"'
       - name: Picture of the screen
         if: failure()
         run: screencapture -x screen.png
