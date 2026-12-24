@@ -29,6 +29,7 @@ struct SpeakerRow<Drawer: View>: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Style.text)
                         .lineLimit(row.isConnected ? 2 : 1)
+                        .truncationMode(row.speaker.name.hasSuffix(")") ? .middle : .tail)
                     if !row.isConnected {
                         Text("Not connected").font(.system(size: 11)).foregroundStyle(Style.quiet)
                     }
@@ -56,7 +57,8 @@ struct SpeakerRow<Drawer: View>: View {
 }
 
 struct EverythingElseChip: View {
-    static let title = "Everything else"
+    static let title = "Default"
+    static let initialWidth: CGFloat = ceil(("Default" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 16
     let isTarget: Bool
     let isHeld: Bool
 

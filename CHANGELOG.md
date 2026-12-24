@@ -6,6 +6,11 @@
   along for a moment. They stay where they are now.
 - If one of those other tabs was open before the extension, nothing moves, and that tab has a Reload
   first button. It reloads the tab and then moves the one you dragged.
+- Moving an app away from a multi-channel audio interface (more than two channels) now keeps its full
+  loudness instead of dropping in level during stereo mixdown.
+- Speakers that share the same name are now labeled separately in the panel (by connection kind when
+  they differ, or numbered in stable order) and route apps independently.
+- Renamed the "Everything else" chip to "Default" so it takes less room on the default speaker row.
 
 ## 0.2.0
 

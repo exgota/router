@@ -12,10 +12,10 @@ public final class DemoBackend: RoutingBackend {
     public private(set) var tune: TuneSound?
 
     public static let speakers = [
-        Speaker(id: "pa", name: "Total PA Max", symbol: "hifispeaker", hasVolume: true),
-        Speaker(id: "headphones", name: "Headphones", symbol: "headphones", hasVolume: true),
-        Speaker(id: "mini", name: "Mac mini", symbol: "macmini", hasVolume: true),
-        Speaker(id: "acer", name: "Acer XFA240", symbol: "display", hasVolume: false),
+        Speaker(id: "pa", name: "KEF LSX II", symbol: "hifispeaker", hasVolume: true),
+        Speaker(id: "headphones", name: "AirPods Max", symbol: "airpodsmax", hasVolume: true),
+        Speaker(id: "mini", name: "MacBook Pro", symbol: "laptopcomputer", hasVolume: true),
+        Speaker(id: "acer", name: "Dell U2725QE", symbol: "display", hasVolume: false),
     ]
     public static let apps = [
         BoardApp(id: "com.google.Chrome", name: "Google Chrome", isPlaying: true),

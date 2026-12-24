@@ -232,15 +232,40 @@ public final class CoreAudioRouter: RoutingBackend {
 
         for (key, route) in routes {
             guard let processes = tapped(by: key, route), let device = devices[route.speaker] else { continue }
+            let source = tapSource(for: key, route: route)
             if let tap = taps[key], tap.processes == processes, tap.output == device.output,
-               tap.source == route.source,
+               tap.source == source,
                !tap.isHeld, !tap.isSilent, tap.isAlive {
                 tap.volume = route.volume
                 tap.updatePlaybackState(isPlaying: isPlaying(key, route))
             } else {
-                install(key, processes: processes, route: route, output: device.output)
+                install(key, processes: processes, source: source, route: route, output: device.output)
             }
         }
+    }
+
+    /// Resolves a stream-specific tap source when required by the route (a browser with a pulled-out
+    /// tab, or a speaker boost) or when the app's native non-aggregate output stream has more than
+    /// two channels (where Core Audio's stereo mixdown attenuates L/R across silent extra channels).
+    private func tapSource(for key: Route.Key, route: Route) -> ProcessTap.Source? {
+        if let explicit = route.source {
+            let stream = devices[explicit]?.output.stereoStream
+            return ProcessTap.Source(deviceUID: explicit, stream: stream?.index ?? 0,
+                                     left: stream?.left ?? 0, right: stream?.right ?? 1,
+                                     fallsBackToMixdown: false)
+        }
+        guard case let .app(appID) = key else { return nil }
+        let nativeID: Speaker.ID? = {
+            if let active = playing[appID], active.count == 1 { return active.first }
+            return board.defaultSpeaker
+        }()
+        guard let nativeID, let device = devices[nativeID], !device.isAggregate,
+              device.output.stereoStream.channels > 2
+        else { return nil }
+        let stream = device.output.stereoStream
+        return ProcessTap.Source(deviceUID: device.output.uid, stream: stream.index,
+                                 left: stream.left, right: stream.right,
+                                 fallsBackToMixdown: true)
     }
 
     /// Nil when there is nothing to tap.
@@ -265,9 +290,10 @@ public final class CoreAudioRouter: RoutingBackend {
 
     /// The new tap starts before the old one goes, so the app is never heard from its native output
     /// in between.
-    private func install(_ key: Route.Key, processes: ProcessTap.Processes, route: Route, output: ProcessTap.Output) {
+    private func install(_ key: Route.Key, processes: ProcessTap.Processes, source: ProcessTap.Source?,
+                         route: Route, output: ProcessTap.Output) {
         let old = taps[key]
-        let tap = ProcessTap(processes: processes, source: route.source, output: output, volume: route.volume)
+        let tap = ProcessTap(processes: processes, source: source, output: output, volume: route.volume)
         if let old {
             tap.rampInFromSilence()
             if old.isSilent { tap.health = old.health }

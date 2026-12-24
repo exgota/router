@@ -122,7 +122,7 @@ enum Snapshots {
         let crowdedBackend = DemoBackend(board: crowded)
         let speakers = DemoBackend.speakers + [
             Speaker(id: "bose", name: "Bose QuietComfort Ultra Headphones", symbol: "headphones", hasVolume: true),
-            Speaker(id: "second", name: "Acer XFA240", symbol: "display", hasVolume: false),
+            Speaker(id: "second", name: "Dell U2725QE", symbol: "display", hasVolume: false),
         ]
         crowded.update(speakers: speakers, defaultSpeaker: "pa")
         crowded.update(apps: DemoBackend.apps + (1 ... 9).map { BoardApp(id: "exe:/pretend/\($0)", name: "App \($0)", isPlaying: $0 < 4) })

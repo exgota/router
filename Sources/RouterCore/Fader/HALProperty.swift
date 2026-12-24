@@ -212,21 +212,35 @@ extension AudioObjectID {
 
     /// Total channels across all streams of the given scope.
     func channelCount(scope: AudioObjectPropertyScope) -> Int {
+        streamChannelCounts(scope: scope).reduce(0, +)
+    }
+
+    /// Channel count for each stream in the given scope, in HAL stream-index order.
+    func streamChannelCounts(scope: AudioObjectPropertyScope) -> [Int] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(self, &address, 0, nil, &size) == noErr, size > 0 else { return 0 }
+        guard AudioObjectGetPropertyDataSize(self, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
         let listPtr = UnsafeMutableRawPointer.allocate(
             byteCount: Int(size),
             alignment: MemoryLayout<AudioBufferList>.alignment
         )
         defer { listPtr.deallocate() }
-        guard AudioObjectGetPropertyData(self, &address, 0, nil, &size, listPtr) == noErr else { return 0 }
+        guard AudioObjectGetPropertyData(self, &address, 0, nil, &size, listPtr) == noErr else { return [] }
         let buffers = UnsafeMutableAudioBufferListPointer(listPtr.assumingMemoryBound(to: AudioBufferList.self))
-        return buffers.reduce(0) { $0 + Int($1.mNumberChannels) }
+        return buffers.map { Int($0.mNumberChannels) }
+    }
+
+    /// The device's preferred 1-based stereo channel pair, if reported by the HAL.
+    func preferredStereoChannels(scope: AudioObjectPropertyScope) -> (UInt32, UInt32)? {
+        guard let channels = try? readArray(kAudioDevicePropertyPreferredChannelsForStereo,
+                                            scope: scope, of: UInt32.self),
+              channels.count >= 2
+        else { return nil }
+        return (channels[0], channels[1])
     }
 }
 

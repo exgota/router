@@ -24,6 +24,25 @@ final class ProcessTap: @unchecked Sendable {
     struct Output: Equatable {
         let uid: String
         let id: AudioObjectID
+        let stereoStream: TapMix.StereoStream
+
+        init(uid: String, id: AudioObjectID, stereoStream: TapMix.StereoStream = .init(index: 0, channels: 2, left: 0, right: 1)) {
+            self.uid = uid
+            self.id = id
+            self.stereoStream = stereoStream
+        }
+    }
+
+    /// A specific output stream to tap without Core Audio's stereo mixdown. Used for a browser
+    /// with a pulled-out tab and for >2-channel interfaces, whose stereo mixdown attenuates L/R
+    /// across silent extra channels.
+    struct Source: Equatable {
+        let deviceUID: String
+        let stream: Int
+        let left: Int
+        let right: Int
+        /// True when the stream tap is used only to avoid stereo mixdown attenuation on a >2ch device.
+        let fallsBackToMixdown: Bool
     }
 
     /// Whose sound it takes.
@@ -54,8 +73,13 @@ final class ProcessTap: @unchecked Sendable {
 
     let processes: Processes
     let output: Output
-    /// The speaker to take the sound from, for a browser with a tab somewhere else. Nil takes it all.
-    let source: String?
+    /// The speaker stream to take the sound from, or nil for a stereo mixdown across all outputs.
+    let source: Source?
+    private let _inputLeft: Int
+    private let _inputRight: Int
+    private let _outputStreamIndex: Int
+    private let _outputLeft: Int
+    private let _outputRight: Int
     @MainActor var isSuspended = false
     @MainActor var isHeld = false
     /// It lost its app's sound, all or part of it. It keeps running until replaced.
@@ -71,10 +95,15 @@ final class ProcessTap: @unchecked Sendable {
         set { _volume = max(0, min(RoutingBoard.loudest, newValue)) }
     }
 
-    init(processes: Processes, source: String?, output: Output, volume: Float) {
+    init(processes: Processes, source: Source?, output: Output, volume: Float) {
         self.source = source
         self.processes = processes
         self.output = output
+        _inputLeft = source?.left ?? 0
+        _inputRight = source?.right ?? 1
+        _outputStreamIndex = output.stereoStream.index
+        _outputLeft = output.stereoStream.left
+        _outputRight = output.stereoStream.right
         _volume = volume
         _currentGain = VolumeTaper.gain(position: volume)
     }
@@ -89,19 +118,7 @@ final class ProcessTap: @unchecked Sendable {
     func activate() throws {
         guard !aggregateID.isValid else { return }
 
-        let description = switch processes {
-        case let .allBut(ids, speaker): CATapDescription(excludingProcesses: ids, deviceUID: speaker, stream: 0)
-        case let .only(ids):
-            if let source { CATapDescription(processes: ids, deviceUID: source, stream: 0) }
-            else { CATapDescription(stereoMixdownOfProcesses: ids) }
-        }
-        description.uuid = UUID()
-        description.muteBehavior = .mutedWhenTapped
-        description.isPrivate = true
-        description.name = "\(Self.aggregateNamePrefix) tap"
-
-        var tap = AudioObjectID.unknown
-        try checked(AudioHardwareCreateProcessTap(description, &tap), "create process tap")
+        let (tap, description) = try createTap()
         (tapID, tapDescription) = (tap, description)
 
         let speakers = output.id.memberSpeakerUIDs ?? [output.uid]
@@ -150,6 +167,41 @@ final class ProcessTap: @unchecked Sendable {
         try checked(AudioDeviceStart(aggregateID, procID), "start aggregate device")
         watchHealth()
         Self.logger.info("Tap \(tap) plays \(String(describing: self.processes)) through aggregate \(aggregate)")
+    }
+
+    @MainActor
+    private func createTap() throws -> (AudioObjectID, CATapDescription) {
+        func configure(_ description: CATapDescription) -> CATapDescription {
+            description.uuid = UUID()
+            description.muteBehavior = .mutedWhenTapped
+            description.isPrivate = true
+            description.name = "\(Self.aggregateNamePrefix) tap"
+            return description
+        }
+        switch processes {
+        case let .allBut(ids, speaker):
+            let description = configure(CATapDescription(excludingProcesses: ids, deviceUID: speaker,
+                                                         stream: UInt(source?.stream ?? 0)))
+            var tap = AudioObjectID.unknown
+            try checked(AudioHardwareCreateProcessTap(description, &tap), "create process tap")
+            return (tap, description)
+        case let .only(ids):
+            if let source {
+                let streamTap = configure(CATapDescription(processes: ids, deviceUID: source.deviceUID,
+                                                           stream: UInt(source.stream)))
+                var tap = AudioObjectID.unknown
+                let status = AudioHardwareCreateProcessTap(streamTap, &tap)
+                if status == noErr { return (tap, streamTap) }
+                if !source.fallsBackToMixdown {
+                    try checked(status, "create process tap")
+                }
+                Self.logger.warning("Stream tap on \(source.deviceUID, privacy: .public) stream \(source.stream) failed (\(status)); falling back to stereo mixdown")
+            }
+            let mixdown = configure(CATapDescription(stereoMixdownOfProcesses: ids))
+            var tap = AudioObjectID.unknown
+            try checked(AudioHardwareCreateProcessTap(mixdown, &tap), "create process tap")
+            return (tap, mixdown)
+        }
     }
 
     /// Runs while the IO does.
@@ -266,19 +318,22 @@ final class ProcessTap: @unchecked Sendable {
         let gain = TapMix.Gain(current: _currentGain, target: VolumeTaper.gain(position: _volume),
                                ramp: _rampCoefficient)
 
+        let targetOutput = _outputStreamIndex < outputs.count ? _outputStreamIndex : 0
         for (index, outBuffer) in outputs.enumerated() {
             guard let outData = outBuffer.mData else { continue }
-            guard index == 0, let tapped = inputs.last, let inData = tapped.mData else {
+            guard index == targetOutput, let tapped = inputs.last, let inData = tapped.mData else {
                 memset(outData, 0, Int(outBuffer.mDataByteSize))
                 continue
             }
             let samples = outData.assumingMemoryBound(to: Float.self)
             let tappedSamples = inData.assumingMemoryBound(to: Float.self)
             let tappedLayout = TapMix.Layout(channels: Int(tapped.mNumberChannels),
-                                             count: Int(tapped.mDataByteSize) / MemoryLayout<Float>.size)
+                                             count: Int(tapped.mDataByteSize) / MemoryLayout<Float>.size,
+                                             left: _inputLeft, right: _inputRight)
             if countsZeros { _zeros.read(tappedSamples, layout: tappedLayout) }
             let layout = TapMix.Layout(channels: Int(outBuffer.mNumberChannels),
-                                       count: Int(outBuffer.mDataByteSize) / MemoryLayout<Float>.size)
+                                       count: Int(outBuffer.mDataByteSize) / MemoryLayout<Float>.size,
+                                       left: _outputLeft, right: _outputRight)
             _currentGain = TapMix.mix(
                 input: tappedSamples,
                 inputLayout: tappedLayout,

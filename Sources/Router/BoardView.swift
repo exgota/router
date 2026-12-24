@@ -30,7 +30,7 @@ struct BoardView: View {
     var heightChanged: (CGFloat) -> Void = { _ in }
     var close: () -> Void = {}
 
-    @State private var chipWidth: CGFloat = 101
+    @State private var chipWidth: CGFloat = EverythingElseChip.initialWidth
     @State var open: Opened?
     @State var drag: Drag?
     /// The icon that was just dropped stays on top until it has landed.

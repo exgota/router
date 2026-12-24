@@ -9,6 +9,7 @@ enum SpeakerMonitor {
         let speaker: Speaker
         /// What macOS and browsers call it.
         let fullName: String
+        let isAggregate: Bool
     }
 
     /// Every device macOS itself would offer as an output, without this app's own aggregates.
@@ -34,13 +35,21 @@ enum SpeakerMonitor {
         try? id.read(kAudioDevicePropertyTransportType, into: &transport)
         var dataSource: UInt32 = 0
         try? id.read(kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput, into: &dataSource)
+        let streamCounts = id.streamChannelCounts(scope: kAudioDevicePropertyScopeOutput)
+        let stereoStream = TapMix.StereoStream.resolve(
+            streamChannelCounts: streamCounts,
+            preferredChannels: id.preferredStereoChannels(scope: kAudioDevicePropertyScopeOutput)
+        )
         let speaker = Speaker(
             id: uid,
             name: displayName(name, isBuiltIn: transport == kAudioDeviceTransportTypeBuiltIn),
             symbol: symbol(name: name, transport: transport, dataSource: dataSource),
-            hasVolume: id.isSettable(virtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
+            hasVolume: id.isSettable(virtualMainVolume, scope: kAudioDevicePropertyScopeOutput),
+            detail: detail(transport: transport)
         )
-        return Device(output: .init(uid: uid, id: id), speaker: speaker, fullName: name)
+        return Device(output: .init(uid: uid, id: id, stereoStream: stereoStream),
+                      speaker: speaker, fullName: name,
+                      isAggregate: transport == kAudioDeviceTransportTypeAggregate)
     }
 
     /// "Mac mini Speakers" is the Mac mini and "External Headphones" are the headphones.
@@ -49,6 +58,24 @@ enum SpeakerMonitor {
         if name.hasPrefix("External ") { return String(name.dropFirst("External ".count)) }
         if name.hasSuffix(" Speakers") { return String(name.dropLast(" Speakers".count)) }
         return name
+    }
+
+    static func detail(transport: UInt32) -> String? {
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn: "Built-in"
+        case kAudioDeviceTransportTypeUSB: "USB"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: "Bluetooth"
+        case kAudioDeviceTransportTypeHDMI: "HDMI"
+        case kAudioDeviceTransportTypeDisplayPort: "DisplayPort"
+        case kAudioDeviceTransportTypeThunderbolt: "Thunderbolt"
+        case kAudioDeviceTransportTypeAirPlay: "AirPlay"
+        case kAudioDeviceTransportTypeFireWire: "FireWire"
+        case kAudioDeviceTransportTypePCI: "PCI"
+        case kAudioDeviceTransportTypeAVB: "AVB"
+        case kAudioDeviceTransportTypeVirtual: "Virtual"
+        case kAudioDeviceTransportTypeAggregate: "Aggregate"
+        default: nil
+        }
     }
 
     static func symbol(name: String, transport: UInt32, dataSource: UInt32) -> String {

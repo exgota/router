@@ -449,4 +449,53 @@ final class RoutingBoardTests: XCTestCase {
         XCTAssertEqual(next.routes[.speaker("acer")]?.volume, 0.5)
         withExtendedLifetime(backend) {}
     }
+
+    // MARK: - Duplicate speaker names
+
+    func testDuplicateSpeakerNamesAreNumberedAndRoutedSeparately() {
+        let board = RoutingBoard()
+        let first = Speaker(id: "acer-a", name: "Acer XFA240", symbol: "display", hasVolume: false, detail: "HDMI")
+        let second = Speaker(id: "acer-b", name: "Acer XFA240", symbol: "display", hasVolume: false, detail: "HDMI")
+        let mini = Speaker(id: "mini", name: "Mac mini", symbol: "macmini", hasVolume: true, detail: "Built-in")
+        board.update(speakers: [mini, first, second], defaultSpeaker: "mini")
+        board.update(apps: [BoardApp(id: "us.zoom.xos", name: "zoom.us", isPlaying: true),
+                            BoardApp(id: "com.colliderli.iina", name: "IINA", isPlaying: true)])
+
+        XCTAssertEqual(board.rows().map(\.speaker.name), ["Mac mini", "Acer XFA240 (1)", "Acer XFA240 (2)"])
+        XCTAssertEqual(board.memory.speakers.map(\.name), ["Mac mini", "Acer XFA240", "Acer XFA240"],
+                       "saved speaker names stay raw")
+
+        board.move(.app("us.zoom.xos"), to: .speaker("acer-a"))
+        board.move(.app("com.colliderli.iina"), to: .speaker("acer-b"))
+        XCTAssertEqual(board.routes[.app("us.zoom.xos")]?.speaker, "acer-a")
+        XCTAssertEqual(board.routes[.app("com.colliderli.iina")]?.speaker, "acer-b")
+
+        // Unplugging one while an app waits keeps both visible and numbered.
+        board.update(speakers: [mini, first], defaultSpeaker: "mini")
+        XCTAssertEqual(board.rows().map(\.speaker.name), ["Mac mini", "Acer XFA240 (1)", "Acer XFA240 (2)"])
+
+        // Once nothing waits for the unplugged duplicate, the lone connected one drops its number.
+        board.move(.app("com.colliderli.iina"), to: .everythingElse)
+        XCTAssertEqual(board.rows().map(\.speaker.name), ["Mac mini", "Acer XFA240"])
+    }
+
+    func testDuplicateSpeakerNamesUseConnectionKindWhenItDiffers() {
+        let board = RoutingBoard()
+        let hdmi = Speaker(id: "acer-hdmi", name: "Acer XFA240", symbol: "display", hasVolume: false, detail: "HDMI")
+        let dp = Speaker(id: "acer-dp", name: "Acer XFA240", symbol: "display", hasVolume: false, detail: "DisplayPort")
+        let hdmi2 = Speaker(id: "acer-hdmi-2", name: "Acer XFA240", symbol: "display", hasVolume: false, detail: "HDMI")
+        board.update(speakers: [hdmi, dp], defaultSpeaker: "acer-hdmi")
+        XCTAssertEqual(board.rows().map(\.speaker.name), ["Acer XFA240 (HDMI)", "Acer XFA240 (DisplayPort)"])
+
+        board.update(speakers: [hdmi, dp, hdmi2], defaultSpeaker: "acer-hdmi")
+        XCTAssertEqual(board.rows().map(\.speaker.name),
+                       ["Acer XFA240 (HDMI 1)", "Acer XFA240 (DisplayPort)", "Acer XFA240 (HDMI 2)"])
+    }
+
+    func testSpeakerFromOlderVersionDecodesWithoutDetail() throws {
+        let old = Data(#"{"id":"acer","name":"Acer XFA240","symbol":"display","hasVolume":false}"#.utf8)
+        let speaker = try JSONDecoder().decode(Speaker.self, from: old)
+        XCTAssertEqual(speaker.name, "Acer XFA240")
+        XCTAssertNil(speaker.detail)
+    }
 }

@@ -52,9 +52,9 @@ with QuietMac():
     slide(LOOPBACK, 0.5)
     expect("the middle is the sound as it is", heard(), -12, None)
 
-    run("drag", application.pid, "Everything else", NAMES[LOOPBACK])
+    run("drag", application.pid, "Default", NAMES[LOOPBACK])
     time.sleep(1)
-    expect_true("drag Everything else: the Mac's output changes", default_speaker() == LOOPBACK, default_speaker())
+    expect_true("drag Default: the Mac's output changes", default_speaker() == LOOPBACK, default_speaker())
     # Router doesn't touch the high app here. macOS moves it, mostly at once, but once it took over a second.
     level = heard()
     for _ in range(4):
@@ -66,9 +66,9 @@ with QuietMac():
     expect_true("boost BlackHole: both louder, held below 0", -6.5 < level[0] < 0 and -6.5 < level[1] < 0, "low %.1f  high %.1f" % level)
     slide(LOOPBACK, 0.5)
     expect("back at 100", heard(), -12, -12)
-    run("click", application.pid, "Everything else")
+    run("click", application.pid, "Default")
     time.sleep(0.4)
-    expect_true("click Everything else: the open slider closes", "volume" not in run("panel", application.pid))
+    expect_true("click Default: the open slider closes", "volume" not in run("panel", application.pid))
 
     run("drag", application.pid, "tone_low", NAMES[BUILT_IN])
     time.sleep(0.7)
@@ -118,7 +118,7 @@ with QuietMac():
     high = tone("tone_high", HIGH)
     test_speaker.wait(30)
     time.sleep(1.2)
-    expect_true("unplug it: low moves to Everything else", row_of(application, "tone_low") == NAMES[LOOPBACK])
+    expect_true("unplug it: low moves to Default", row_of(application, "tone_low") == NAMES[LOOPBACK])
     expect("and stays audible there", heard(), -12, -12)
 
     seconds = lambda: float(sum(x * float(p) for x, p in zip((60, 1), subprocess.run(

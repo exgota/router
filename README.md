@@ -1,93 +1,81 @@
-# Router
+<p align="center">
+  <img src="docs/icon.png" width="128" height="128" alt="Router app icon">
+</p>
 
-Drag an app onto a speaker, and it plays there. Router is a free, open-source menu bar app for Macs
-with more than one speaker. It also does single Chrome tabs.
+<h1 align="center">Router</h1>
 
-<img src="docs/drag.gif" width="506" alt="Dragging QuickTime to the living room speaker, then one Chrome tab to the headphones">
+<p align="center">
+  Drag-and-drop audio routing for macOS
+</p>
+
+<p align="center">
+  <a href="https://github.com/exgota/router/releases/latest"><img src="https://img.shields.io/github/v/release/exgota/router?style=flat-square&label=release&labelColor=171d19&color=6a55dc" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-2d3430?style=flat-square&labelColor=171d19" alt="macOS 15+ Apple Silicon">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2d3430?style=flat-square&labelColor=171d19" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <img src="docs/drag.gif" width="506" alt="Dragging apps and a Chrome tab to different speakers, then boosting a speaker past 100 in Router">
+</p>
 
 ## Install
-
-Paste this into Terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/exgota/router/main/install.sh | sh
 ```
 
-It puts the [latest release](https://github.com/exgota/router/releases/latest) in Applications and
-opens it. [Read it first](install.sh) if you like, it is 26 lines.
+Installs the [latest release](https://github.com/exgota/router/releases/latest) into Applications and opens it ([read `install.sh`](install.sh), 26 lines). Updates install automatically.
 
-Or download [Router.dmg](https://github.com/exgota/router/releases/latest/download/Router.dmg) and
-double-click Router inside it. I don't pay Apple for a developer certificate, so macOS blocks it the
-first time:
+Requires macOS 15 or later on Apple silicon. Single-tab routing works in Chrome; other browsers move as one app.
 
-1. Press Done.
-2. Open System Settings > Privacy & Security and scroll to the bottom.
-3. Press Open Anyway, twice, and enter your password.
-4. Router opens in the menu bar. Press Move, and it moves itself into Applications.
+<details>
+<summary>Manual download (Router.dmg)</summary>
 
-The Terminal line skips all of that.
+Download [Router.dmg](https://github.com/exgota/router/releases/latest/download/Router.dmg) and double-click **Router** inside it. Because Router is self-signed without a paid Apple Developer certificate, macOS blocks the first launch:
 
-You need an Apple silicon Mac with macOS 15 or later. Updates install themselves.
+1. Click **Done** on the warning dialog.
+2. Open **System Settings > Privacy & Security** and scroll to the bottom.
+3. Click **Open Anyway** twice and enter your password.
+4. Router opens in the menu bar. Click **Move** so it can copy itself into Applications.
 
-## What it does
+The Terminal install command above skips these steps.
 
-- **One row per speaker.** An app's icon sits on the speaker it plays on. Drag it to move it. It
-  stays there, also after a restart.
-- **Everything else.** This chip stands for every app you never placed. Drag it, and they all move
-  along. Drop an app on it to make that app follow again.
-- **Volume per speaker, up to 200.** Click a speaker, or an app on it. Up to 100 it is the speaker's own
-  volume, the same as in Control Center. 200 is about twice as loud. Monitors that have no volume in
-  macOS get one too.
-- **Chrome tabs.** Click Chrome to see its tabs, and drag one to its own speaker. Drag it back to
-  Chrome's speaker, and it is one of Chrome's tabs again.
-- **Unplugging is fine.** The apps on that speaker move to "Everything else", and go back when you
-  plug it in again.
+</details>
 
-Right-click the menu bar icon for Open at Login and Quit.
+## Features
 
-## What it asks for
+Pretty self-explanatory from the GIF:
 
-- **System Audio Recording**, when you move the first app or go above 100. The sound then passes
-  through Router on the way to the speaker. Router records nothing.
-- **An extension in Chrome**, only if you want single tabs. Chrome warns that it can read every site.
-  It looks for tabs that play, and tells Router their titles and icons.
-- **The microphone, for Chrome**, only if the speaker is a headset with a microphone in it. macOS asks
-  because Chrome opens the whole headset. Say no if you like, the tab moves anyway.
+- **Drag to route:** Drop any app (or click Chrome to drag a single tab) onto a speaker. Layouts persist across restarts and unplugs.
+- **Default:** Drag the `Default` chip to change macOS's default output, or drop an app back onto it.
+- **Per-speaker volume (0–200%):** Click a speaker or app for its slider. 0–100 controls macOS volume; 100–200 boosts up to +10 dB with a peak limiter.
 
-Nothing about your sound, apps or tabs leaves your Mac. Once a day Router asks GitHub whether there is
-a new version.
+Right-click the menu bar icon for **Open at Login** and **Quit**.
 
-## Known limits
+## Privacy and permissions
 
-- Tabs work in Chrome only. Other browsers move as one app.
-- A video embedded from another site, or a page without https, can't be moved as a tab. The panel says
-  so.
-- Some tabs that were open before the extension have to be reloaded once. The panel has a button for it.
-- Router has no volume per app. Most apps and sites have their own.
-- A monitor that has no volume in macOS is at full volume whenever Router isn't running.
-- Two speakers with the same name look the same in the panel, and a Chrome tab can only go to one of them.
-- An app that normally plays on a device with more than two channels, like a larger audio interface,
-  gets quieter when you move it.
-- On macOS 26, a moved app can drop out now and then, usually for less than two seconds, and for up to
-  seven if the sound has silent pauses. That is a
-  [fault in macOS](https://developer.apple.com/forums/thread/825780) that Router repairs as it happens.
-- The first fraction of a second of a freshly opened app can come out of the Mac's own output.
-- Bluetooth speakers have a delay, so an app on one is slightly behind an app on a wired one.
+- **System Audio Recording:** Asked once, the first time you move an app or boost past 100%.
+- **Chrome extension (optional):** Needed only for per-tab routing.
+- **Chrome microphone prompt:** Appears only when moving a tab to a headset with a mic; you can deny it and the tab still moves.
+
+No telemetry, no audio saved, and nothing leaves your Mac.
+
+<details>
+<summary>Known limits &amp; troubleshooting</summary>
+
+- **macOS 26 audio dropouts:** On macOS 26, a moved app can briefly drop out (usually under two seconds, or up to seven when audio has silent pauses). This is a [macOS bug](https://developer.apple.com/forums/thread/825780) that Router detects and repairs automatically.
+- **Embedded and non-HTTPS players in Chrome:** Videos embedded from another domain or pages without HTTPS cannot be moved as individual tabs. The panel notes this on the tab row.
+- **Monitors without hardware volume:** Displays that have no volume control in macOS return to full volume whenever Router isn't running. Turn on **Open at Login** from the menu bar icon if you use Router to keep a monitor quiet.
+- **Two speakers with the same name in Chrome:** Router labels duplicate speakers separately in the panel and routes apps to each one, though Chrome's audio API matches outputs by name, so single Chrome tabs can only target one of them.
+
+</details>
 
 ## How it works
 
-Apps you never placed are left alone and don't pass through Router, unless you boost their speaker. For
-a placed app, a Core Audio process tap silences its normal output and hands the sound to Router, which
-plays it on the chosen speaker. Quit Router and everything goes back to the Mac's output.
+Moved apps run through a Core Audio process tap while unplaced apps stay untouched unless you boost their speaker; quit Router and everything returns to your Mac's default output. For Chrome, the optional extension routes individual tabs with `setSinkId` while holding any microphone requests during the switch.
 
-Chrome plays all tabs from one process, so a tap can't tell them apart. The extension moves a page's
-sound with `setSinkId`. Chrome allows that only to pages that may use the microphone, so the extension
-gives the page that right for a moment, makes the page wait if it wants the microphone right then, and
-takes the right back.
-
-[BUILD.md](BUILD.md) has the details, and how to build, test and release it.
+See [BUILD.md](BUILD.md) for architecture details, building from source, and tests.
 
 ## License
 
-[MIT](LICENSE). The process tap code is adapted from [Fader](https://github.com/pantafive/fader), also
-MIT, with [its notice](Sources/RouterCore/Fader/LICENSE).
+[MIT](LICENSE). The process tap code is adapted from [Fader](https://github.com/pantafive/fader) (MIT, see [its license notice](Sources/RouterCore/Fader/LICENSE)).

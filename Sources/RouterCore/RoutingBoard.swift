@@ -8,12 +8,15 @@ public struct Speaker: Identifiable, Hashable, Codable, Sendable {
     public var name: String
     public var symbol: String
     public var hasVolume: Bool
+    /// Connection kind (such as "HDMI" or "USB"), shown only when two visible speakers share a name.
+    public var detail: String?
 
-    public init(id: String, name: String, symbol: String, hasVolume: Bool) {
+    public init(id: String, name: String, symbol: String, hasVolume: Bool, detail: String? = nil) {
         self.id = id
         self.name = name
         self.symbol = symbol
         self.hasVolume = hasVolume
+        self.detail = detail
     }
 }
 
@@ -264,12 +267,44 @@ public final class RoutingBoard {
             guard case let .speaker(id) = memory.placements[app.id] else { return nil }
             return id
         } + browsers.values.joined().compactMap { memory.tabs[$0.id] }).subtracting(connected)
-        return memory.speakers.filter { connected.contains($0.id) || awaited.contains($0.id) }.map { speaker in
+        let visible = Self.disambiguated(memory.speakers.filter { connected.contains($0.id) || awaited.contains($0.id) })
+        return visible.map { speaker in
             let group = here[speaker.id] ?? ([], [])
             return BoardRow(speaker: speaker, isConnected: connected.contains(speaker.id),
                             hasEverythingElse: speaker.id == home, apps: group.following + group.placed,
                             tabs: (pulledTabs[speaker.id] ?? []).sorted { $0.id < $1.id })
         }
+    }
+
+    /// Distinguishes visible speakers that share a name, using their connection kind when it differs
+    /// and stable numbers otherwise.
+    static func disambiguated(_ speakers: [Speaker]) -> [Speaker] {
+        var groups: [String: [Int]] = [:]
+        for (index, speaker) in speakers.enumerated() { groups[speaker.name, default: []].append(index) }
+        var result = speakers
+        for indices in groups.values where indices.count > 1 {
+            let details = indices.map { speakers[$0].detail.flatMap { $0.isEmpty ? nil : $0 } }
+            let usesDetail = Set(details).count > 1
+            if usesDetail {
+                var byDetail: [String?: [Int]] = [:]
+                for (index, detail) in zip(indices, details) { byDetail[detail, default: []].append(index) }
+                for (detail, group) in byDetail {
+                    for (position, index) in group.enumerated() {
+                        let suffix = switch (detail, group.count > 1) {
+                        case let (detail?, false): detail
+                        case let (detail?, true): "\(detail) \(position + 1)"
+                        case (nil, _): "\(position + 1)"
+                        }
+                        result[index].name = "\(speakers[index].name) (\(suffix))"
+                    }
+                }
+            } else {
+                for (position, index) in indices.enumerated() {
+                    result[index].name = "\(speakers[index].name) (\(position + 1))"
+                }
+            }
+        }
+        return result
     }
 
     // MARK: - Tabs
