@@ -61,6 +61,8 @@ final class ProcessTap: @unchecked Sendable {
     /// Written by the real-time thread only, and read once per `TapHealth.interval`.
     private nonisolated(unsafe) var _zeros = ZeroCounter()
     private let countsZeros = TapHealth.isNeeded
+    /// Set by the real-time thread, and cleared only while the IO is stopped.
+    private nonisolated(unsafe) var _hasRendered = false
 
     var tapID = AudioObjectID.unknown
     var aggregateID = AudioObjectID.unknown
@@ -81,6 +83,8 @@ final class ProcessTap: @unchecked Sendable {
     private let _outputLeft: Int
     private let _outputRight: Int
     @MainActor var isSuspended = false
+    /// Suspended, but Core Audio starts the IO by itself as soon as the app plays.
+    @MainActor var isArmed = false
     @MainActor var isHeld = false
     /// It lost its app's sound, all or part of it. It keeps running until replaced.
     @MainActor private(set) var isSilent = false
@@ -107,6 +111,11 @@ final class ProcessTap: @unchecked Sendable {
         _volume = volume
         _currentGain = VolumeTaper.gain(position: volume)
     }
+
+    var hasRendered: Bool { _hasRendered }
+
+    /// Call only while the IO is stopped.
+    func clearHasRendered() { _hasRendered = false }
 
     /// Crossfades with the tap being replaced: that one ramps to zero while this one ramps up over
     /// the same 30 ms curve. Call before activate().
@@ -313,6 +322,7 @@ final class ProcessTap: @unchecked Sendable {
     // MARK: - Real-time path. No allocation, locks, Objective-C, or logging below.
 
     private func render(_ input: UnsafePointer<AudioBufferList>, into output: UnsafeMutablePointer<AudioBufferList>) {
+        _hasRendered = true
         let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         let outputs = UnsafeMutableAudioBufferListPointer(output)
         let gain = TapMix.Gain(current: _currentGain, target: VolumeTaper.gain(position: _volume),

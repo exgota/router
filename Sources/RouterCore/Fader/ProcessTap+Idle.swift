@@ -4,9 +4,10 @@ import Foundation
 import os
 
 extension ProcessTap {
-    /// Park long-idle IO without letting the process escape at full volume.
-    /// `.muted` keeps native output silent while the aggregate is stopped; one
-    /// shared lightweight watcher resumes IO as soon as the process runs again.
+    /// Park long-idle IO without letting the process escape at full volume, and arm it again.
+    /// `.muted` keeps native output silent meanwhile. Because of the aggregate's auto-start, the
+    /// armed IO leaves the speaker asleep until the process plays, and Core Audio then starts both
+    /// together. Starting it from here instead would cut off the beginning of the sound.
     @MainActor
     func updatePlaybackState(isPlaying: Bool) {
         guard isPlaying != isProcessPlaying else { return }
@@ -34,7 +35,9 @@ extension ProcessTap {
     /// Safe to call away from the main actor. Core Audio property reads are
     /// synchronous IPC and can take milliseconds even though they use no CPU.
     nonisolated var hasRunningOutput: Bool {
-        switch processes {
+        // An armed IO can start and the process stop again between two polls.
+        if hasRendered { return true }
+        return switch processes {
         case let .only(ids): ids.contains { $0.readProcessIsRunningOutput() }
         case let .allBut(ids, speaker):
             ((try? AudioObjectID.readProcessList()) ?? []).contains { process in
@@ -56,6 +59,7 @@ extension ProcessTap {
         idleTask = nil
         if isSuspended { ProcessTapWakeMonitor.shared.unwatch(self) }
         isSuspended = false
+        isArmed = false
     }
 
     @MainActor
@@ -69,6 +73,7 @@ extension ProcessTap {
                 try? setTapMuteBehavior(.mutedWhenTapped)
                 throw error
             }
+            armIO()
             isSuspended = true
             healthTask?.cancel()
             ProcessTapWakeMonitor.shared.watch(self)
@@ -79,23 +84,31 @@ extension ProcessTap {
         }
     }
 
+    /// If this fails, `resumeIO` starts the IO when the process plays, which costs the first moment.
+    @MainActor
+    private func armIO() {
+        clearHasRendered()
+        do {
+            try checked(AudioDeviceStart(aggregateID, procID), "arm aggregate device")
+            isArmed = true
+        } catch {
+            Self.logger.error("Failed to arm idle tap: \(error.localizedDescription)")
+        }
+    }
+
+    /// The tap stays `.muted`: changing that while the IO runs makes Core Audio stop and restart it,
+    /// which is heard as a click or a missing beginning.
     @MainActor
     private func resumeIO() {
         guard isSuspended, aggregateID.isValid, let procID else { return }
         idleTask?.cancel()
         idleTask = nil
         do {
-            try checked(AudioDeviceStart(aggregateID, procID), "resume aggregate device")
+            if !isArmed { try checked(AudioDeviceStart(aggregateID, procID), "resume aggregate device") }
+            isArmed = false
             isSuspended = false
             watchHealth()
             ProcessTapWakeMonitor.shared.unwatch(self)
-            do {
-                try setTapMuteBehavior(.mutedWhenTapped)
-            } catch {
-                // `.muted` plus a running reader still produces correct output;
-                // keep audio alive and report the HAL problem for diagnostics.
-                Self.logger.error("Failed to restore tap mute behavior: \(error.localizedDescription)")
-            }
             let id = tapID
             Self.logger.debug("Resumed tap \(id)")
             onOutputResumed?()
@@ -125,7 +138,7 @@ extension ProcessTap {
 
     @MainActor
     private func setTapMuteBehavior(_ behavior: CATapMuteBehavior) throws {
-        guard tapID.isValid, let tapDescription else { return }
+        guard tapID.isValid, let tapDescription, tapDescription.muteBehavior != behavior else { return }
         let previous = tapDescription.muteBehavior
         tapDescription.muteBehavior = behavior
         do {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- When a moved app had been quiet for half a minute, the beginning of its next sound was cut off. Short
+  sounds like notifications started with a click. They now play in full.
+
 ## 0.2.1
 
 - With Chrome on another speaker, dragging one tab back to the Mac's own speaker took the other tabs
