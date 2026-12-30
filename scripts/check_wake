@@ -12,7 +12,7 @@ from check_helpers import *
 
 APP = "tone_low"
 # Router waits 30 seconds, plus up to 2 of tolerance and 2.5 until it notices the silence.
-FIRST, QUIET, SHORT = 8, 38, 0.6
+FIRST, QUIET, SHORT = 8, 42, 0.6
 TIMES = 4
 # Of one measurement, in seconds.
 LENGTH = 0.02
