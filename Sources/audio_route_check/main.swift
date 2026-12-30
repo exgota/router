@@ -400,11 +400,32 @@ final class Meter: @unchecked Sendable {
                 samples.append(data[frame * channels])
             }
         }, "read sound")
+        useNoOutput(of: id, proc!)
         check(AudioDeviceStart(id, proc), "start reading")
         Thread.sleep(forTimeInterval: seconds)
         AudioDeviceStop(id, proc)
         AudioDeviceDestroyIOProcID(id, proc!)
         queue.sync {}
+    }
+
+    /// Without this, macOS says the meter is playing whenever the device also has outputs. Router then
+    /// shows it as an app, and the icons beside it move when it leaves, just as the mouse aims at one.
+    private func useNoOutput(of id: AudioObjectID, _ proc: @escaping AudioDeviceIOProcID) {
+        let streams = objects(id, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput).count
+        guard streams > 0 else { return }
+        let flags = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
+        let size = flags + streams * MemoryLayout<UInt32>.size
+        // All zeros, so every stream is off.
+        let usage = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
+        defer { usage.deallocate() }
+        usage.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+        usage.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        usage.storeBytes(of: UInt32(streams), toByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!,
+                         as: UInt32.self)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyIOProcStreamUsage,
+                                                 mScope: kAudioObjectPropertyScopeOutput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        check(AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(size), usage), "switch off the meter's output")
     }
 
     /// The loudest quarter second of one frequency, so a slightly different clock does not matter.
