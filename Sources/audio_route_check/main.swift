@@ -12,7 +12,7 @@ import Foundation
 //   audio_route_check tone HERTZ SECONDS [SPEAKER_UID]
 //   audio_route_check bursts HERTZ PAUSE SECONDS...   one tone after the other, with pauses in between
 //   audio_route_check loopback SPEAKER_UID SECONDS HERTZ...   what a loopback device received
-//   audio_route_check levels SPEAKER_UID SECONDS HERTZ...     the same for each quarter second, one per line
+//   audio_route_check levels SPEAKER_UID SECONDS HERTZ... [every SECONDS]   the same for each quarter second, one per line
 //   audio_route_check audible SPEAKER_UID SECONDS HERTZ...    for how many seconds each tone arrived there
 //   audio_route_check output PID SPEAKER_UID SECONDS HERTZ... what one process sends to a speaker
 //   audio_route_check browser SECONDS [DELAY [old]]   a stand-in browser: "low tab" plays 440 Hz and
@@ -201,13 +201,19 @@ func drag(from start: CGPoint, to end: CGPoint) {
 final class Tone {
     var phase = 0.0
     let step: Double
-    init(hertz: Double) { step = 2 * .pi * hertz / 48000 }
+    /// Silence after this many, so a busy Mac cannot make a short tone longer.
+    var framesLeft: Int
+    init(hertz: Double, seconds: Double = .infinity) {
+        step = 2 * .pi * hertz / 48000
+        framesLeft = seconds < 86400 ? Int(seconds * 48000) : .max
+    }
 
     func fill(_ buffer: AudioQueueBufferRef) {
         let frames = Int(buffer.pointee.mAudioDataBytesCapacity) / 8
         let samples = buffer.pointee.mAudioData.assumingMemoryBound(to: Float.self)
         for frame in 0 ..< frames {
-            let sample = Float(sin(phase)) * toneAmplitude
+            let sample = framesLeft > 0 ? Float(sin(phase)) * toneAmplitude : 0
+            if framesLeft != .max { framesLeft -= 1 }
             samples[2 * frame] = sample
             samples[2 * frame + 1] = sample
             phase = (phase + step).truncatingRemainder(dividingBy: 2 * .pi)
@@ -248,9 +254,9 @@ func startTone(_ tone: Tone, on uid: String?) -> AudioQueueRef {
 }
 
 func play(hertz: Double, seconds: Double, on uid: String?) {
-    let tone = Tone(hertz: hertz)
+    let tone = Tone(hertz: hertz, seconds: seconds)
     let queue = startTone(tone, on: uid)
-    Thread.sleep(forTimeInterval: seconds)
+    Thread.sleep(forTimeInterval: seconds + 0.3)
     withExtendedLifetime(tone) { _ = AudioQueueStop(queue, true) }
 }
 
@@ -526,7 +532,9 @@ case "loopback":
 case "levels":
     let meter = Meter()
     meter.record(device(arguments[1]), seconds: number(2))
-    let levels = (3 ..< arguments.count).map { meter.levels(hertz: number($0)) }
+    let every = arguments.firstIndex(of: "every")
+    let length = every.map { number($0 + 1) } ?? 0.25
+    let levels = (3 ..< (every ?? arguments.count)).map { meter.levels(hertz: number($0), every: length) }
     for index in levels[0].indices { print(levels.map { String(format: "%.1f", $0[index]) }.joined(separator: "\t")) }
 case "audible":
     let meter = Meter(), length = 0.02

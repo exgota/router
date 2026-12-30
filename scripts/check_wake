@@ -3,7 +3,6 @@
 sound, twice. The whole sound has to arrive, not just its end. Takes a minute and a half. Needs the
 same permissions as check_routes.
 """
-import json
 import os
 import shutil
 import subprocess
@@ -14,6 +13,8 @@ from check_helpers import *
 APP = "tone_low"
 # Router waits 30 seconds, plus up to 2 of tolerance and 2.5 until it notices the silence.
 FIRST, QUIET, SHORT = 8, 38, 0.6
+# Of one measurement, in seconds.
+LENGTH = 0.02
 shutil.copy(CHECK, os.path.join(FOLDER, APP))
 
 with QuietMac():
@@ -26,11 +27,16 @@ with QuietMac():
     expect("the app arrives", heard(), -12, None)
 
     for number in (1, 2):
-        sound = began + FIRST + QUIET * number + SHORT * (number - 1)
+        sound = began + FIRST + QUIET * number + SHORT * (number - 1) + 0.3 * number
         time.sleep(max(0, sound - 3 - time.time()))
         expect_true("quiet: Router lets the speaker sleep", "%d " % application.pid not in run("playing"))
-        arrived = json.loads(run("audible", LOOPBACK, 8, LOW))[str(LOW)]
-        expect_true("then a sound of %.1f s arrives in full" % SHORT, 0.55 <= arrived <= 0.7, "%.2f s" % arrived)
+        levels = [float(level) for level in run("levels", LOOPBACK, 8, LOW, "every", LENGTH).split()]
+        heard_at = [index for index, level in enumerate(levels) if level > -50]
+        arrived = LENGTH * len(heard_at)
+        # One piece, and at its own level except where it begins and ends.
+        uneven = [levels[index] for index in range(heard_at[0] + 2, heard_at[-1] - 1) if abs(levels[index] + 12) > 2] if heard_at else []
+        expect_true("then a sound of %.1f s arrives in full" % SHORT, 0.57 <= arrived <= 0.65 and not uneven,
+                    "%.2f s, uneven %s" % (arrived, uneven))
 
 os.remove(os.path.join(FOLDER, APP))
 finish()
