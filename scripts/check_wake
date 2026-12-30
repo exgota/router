@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A moved app plays, is quiet long enough for Router to let its speaker sleep, and then plays a short
-sound, twice. The whole sound has to arrive, not just its end. Takes a minute and a half. Needs the
+sound, four times. The whole sound has to arrive, not just its end. Takes three minutes. Needs the
 same permissions as check_routes.
 """
 import os
@@ -13,20 +13,21 @@ from check_helpers import *
 APP = "tone_low"
 # Router waits 30 seconds, plus up to 2 of tolerance and 2.5 until it notices the silence.
 FIRST, QUIET, SHORT = 8, 38, 0.6
+TIMES = 4
 # Of one measurement, in seconds.
 LENGTH = 0.02
 shutil.copy(CHECK, os.path.join(FOLDER, APP))
 
 with QuietMac():
     began = time.time()
-    start(os.path.join(FOLDER, APP), "bursts", LOW, QUIET, FIRST, SHORT, SHORT)
+    start(os.path.join(FOLDER, APP), "bursts", LOW, QUIET, FIRST, *[SHORT] * TIMES)
     time.sleep(1)
     application = open_application(APP)
     run("act", application.pid, APP, "Play on " + NAMES[LOOPBACK])
     time.sleep(1)
     expect("the app arrives", heard(), -12, None)
 
-    for number in (1, 2):
+    for number in range(1, TIMES + 1):
         sound = began + FIRST + QUIET * number + SHORT * (number - 1) + 0.3 * number
         time.sleep(max(0, sound - 3 - time.time()))
         expect_true("quiet: Router lets the speaker sleep", "%d " % application.pid not in run("playing"))

@@ -107,6 +107,9 @@ extension ProcessTap {
             if !isArmed { try checked(AudioDeviceStart(aggregateID, procID), "resume aggregate device") }
             isArmed = false
             isSuspended = false
+            // Silence from before the pause says nothing about the tap now. Counting it could replace
+            // the tap in the middle of the first sound.
+            health = TapHealth()
             watchHealth()
             ProcessTapWakeMonitor.shared.unwatch(self)
             let id = tapID
