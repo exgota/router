@@ -63,7 +63,7 @@ the extension and the running app over a socket only you can open.
 
 ## Checks with real sound
 
-GitHub runs the three sound checks on macOS 15 and 26 after every push. To run them yourself
+GitHub runs the sound checks on macOS 15 and 26 after every push. To run them yourself
 you need a second Mac that nobody is using, with [BlackHole](https://existential.audio/blackhole/) as a
 silent speaker. `scripts/copy_to_macbook` copies everything they need.
 
@@ -72,6 +72,7 @@ silent speaker. `scripts/copy_to_macbook` copies everything they need.
 ./check_tabs                    # the same for tabs, with a stand-in browser and without the mouse
 ./check_handoff                 # what is heard while one tab leaves a browser that was moved
 ./check_long_play               # leaves both playing on a busy Mac and looks for silence
+./check_wake                    # a short sound after the speaker went to sleep
 node check_extension.mjs        # the extension in a test Chrome; needs playwright in node_modules
 ./record_panel                  # a video of the panel with pretend apps
 ```

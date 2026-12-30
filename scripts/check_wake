@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""A moved app plays, is quiet long enough for Router to let its speaker sleep, and then plays a short
+sound, twice. The whole sound has to arrive, not just its end. Takes a minute and a half. Needs the
+same permissions as check_routes.
+"""
+import json
+import os
+import shutil
+import subprocess
+import time
+
+from check_helpers import *
+
+APP = "tone_low"
+# Router waits 30 seconds, plus up to 2 of tolerance and 2.5 until it notices the silence.
+FIRST, QUIET, SHORT = 8, 38, 0.6
+shutil.copy(CHECK, os.path.join(FOLDER, APP))
+
+with QuietMac():
+    began = time.time()
+    start(os.path.join(FOLDER, APP), "bursts", LOW, QUIET, FIRST, SHORT, SHORT)
+    time.sleep(1)
+    application = open_application(APP)
+    run("act", application.pid, APP, "Play on " + NAMES[LOOPBACK])
+    time.sleep(1)
+    expect("the app arrives", heard(), -12, None)
+
+    for number in (1, 2):
+        sound = began + FIRST + QUIET * number + SHORT * (number - 1)
+        time.sleep(max(0, sound - 3 - time.time()))
+        expect_true("quiet: Router lets the speaker sleep", "%d " % application.pid not in run("playing"))
+        arrived = json.loads(run("audible", LOOPBACK, 8, LOW))[str(LOW)]
+        expect_true("then a sound of %.1f s arrives in full" % SHORT, 0.55 <= arrived <= 0.7, "%.2f s" % arrived)
+
+os.remove(os.path.join(FOLDER, APP))
+finish()

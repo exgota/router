@@ -36,7 +36,7 @@ jobs:
             done
           done
           mkdir checks
-          cp -R build/Router.app .build/release/audio_route_check scripts/check_helpers.py scripts/check_routes scripts/check_tabs scripts/check_handoff scripts/check_long_play checks/
+          cp -R build/Router.app .build/release/audio_route_check scripts/check_helpers.py scripts/check_routes scripts/check_tabs scripts/check_handoff scripts/check_long_play scripts/check_wake checks/
           cd checks
           sleep 3
           ./audio_route_check permissions
@@ -56,6 +56,10 @@ jobs:
         if: always()
         working-directory: checks
         run: ./check_long_play
+      - name: A short sound after a quiet spell
+        if: always()
+        working-directory: checks
+        run: ./check_wake
       - name: What the app logged
         if: failure()
         run: log show --last 15m --info --style compact --predicate 'subsystem == "com.exgota.router"'

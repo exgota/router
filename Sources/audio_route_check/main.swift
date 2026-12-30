@@ -10,6 +10,7 @@ import Foundation
 //   audio_route_check default SPEAKER_UID
 //   audio_route_check playing                         each process that plays, and on which speakers
 //   audio_route_check tone HERTZ SECONDS [SPEAKER_UID]
+//   audio_route_check bursts HERTZ PAUSE SECONDS...   one tone after the other, with pauses in between
 //   audio_route_check loopback SPEAKER_UID SECONDS HERTZ...   what a loopback device received
 //   audio_route_check levels SPEAKER_UID SECONDS HERTZ...     the same for each quarter second, one per line
 //   audio_route_check audible SPEAKER_UID SECONDS HERTZ...    for how many seconds each tone arrived there
@@ -506,6 +507,11 @@ case "playing":
     }
 case "tone":
     play(hertz: number(1), seconds: number(2), on: arguments.count > 3 ? arguments[3] : nil)
+case "bursts":
+    for index in 3 ..< arguments.count {
+        if index > 3 { Thread.sleep(forTimeInterval: number(2)) }
+        play(hertz: number(1), seconds: number(index), on: nil)
+    }
 case "browser":
     signal(SIGPIPE, SIG_IGN)
     DispatchQueue.main.asyncAfter(deadline: .now() + number(1)) { exit(0) }
